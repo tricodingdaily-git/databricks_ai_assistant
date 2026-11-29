@@ -1,0 +1,39 @@
+# Python
+.venv/
+.python-runtime/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+.databrickscfg
+
+# Local/private data and generated artifacts
+data/sample_documents/**
+!data/sample_documents/.gitkeep
+data/generated/**
+!data/generated/.gitkeep
+*.pdf
+*.faiss
+*.sqlite3
+*.db
+*.npy
+*.index
+models/
+model_cache/
+
+# Installer and logs
+.python-setup-*.exe
+.python-install*.log
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lakehouse-ai-knowledge-assistant"
+version = "0.1.0"
+description = "Local-first RAG assistant with Sentence Transformers, FAISS, and Databricks Delta Lake."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = "MIT"
+authors = [{ name = "Lakehouse AI Knowledge Assistant contributors" }]
+dependencies = [
+  "databricks-sdk>=0.50",
+  "faiss-cpu>=1.9",
+  "fastapi>=0.115",
+  "numpy>=1.26",
+  "openai>=1.50",
+  "pypdf>=5.0",
+  "pyspark>=3.5,<4",
+  "python-dotenv>=1.0",
+  "requests>=2.32",
+  "sentence-transformers>=3.3",
+  "streamlit>=1.40",
+  "torch>=2.6,<3",
+  "uvicorn[standard]>=0.32",
+]
+
+[project.optional-dependencies]
+dev = ["httpx>=0.27", "pytest>=8.3", "pytest-cov>=6.0"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
