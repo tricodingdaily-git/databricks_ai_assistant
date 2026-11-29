@@ -1,4 +1,4 @@
-from rag.service import NO_EVIDENCE, RAGService
+from rag.service import NO_EVIDENCE, UNGROUNDED_ANSWER, RAGService
 from retrieval.faiss_store import SearchResult
 
 
@@ -39,3 +39,14 @@ def test_rag_with_results_requires_configured_llm():
     import pytest
     with pytest.raises(RuntimeError, match="No LLM provider"):
         RAGService(FakeRetriever([reference]), None).answer("question")
+
+
+def test_rag_rejects_missing_or_invalid_citation():
+    reference = SearchResult("c1", "d1", "Evidence", "x.pdf", "/x.pdf", None, 0, 1, 0.8)
+
+    class UncitedGenerator:
+        def generate(self, question, context):
+            return "This answer has no reference."
+
+    response = RAGService(FakeRetriever([reference]), UncitedGenerator()).answer("question")
+    assert response.answer == UNGROUNDED_ANSWER
