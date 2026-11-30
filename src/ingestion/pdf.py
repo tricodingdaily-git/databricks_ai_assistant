@@ -39,6 +39,9 @@ def extract_pdf(path: str | Path, *, category: str | None = None, max_bytes: int
     raw = pdf_path.read_bytes()
     if not raw.startswith(b"%PDF-"):
         raise DocumentValidationError("File does not have a PDF header")
+    # Avoid handing obviously truncated files to the parser's recovery loop.
+    if b"%%EOF" not in raw[-4096:]:
+        raise DocumentValidationError("PDF is truncated or missing its EOF marker")
     digest = hashlib.sha256(raw).hexdigest()
     try:
         reader = PdfReader(pdf_path, strict=False)
