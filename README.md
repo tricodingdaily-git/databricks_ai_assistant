@@ -13,7 +13,7 @@ A local-first, grounded PDF question-answering application. It extracts and chun
 - Phase 7 — grounded RAG with citations and no-result handling: complete.
 - Phase 8 — FastAPI endpoints: complete.
 - Phase 9 — Streamlit chat, search, references, and history: complete.
-- Phase 10 — documentation and test suite: complete; `24 passed`; real model smoke check produced one normalized 384-dimensional CPU vector.
+- Phase 10 — documentation and test suite: complete; `25 passed`; real model smoke check produced one normalized 384-dimensional CPU vector.
 - Phase 11 — local Git initialized on `main`; GitHub remote is not configured because no repository URL was supplied. No push has been made.
 
 ## Quick start (Windows PowerShell)
@@ -64,6 +64,6 @@ docs/                architecture and operations notes
 
 Run `.\.venv\Scripts\python.exe -m pytest -q`. Unit tests use synthetic PDFs and fake embedders/providers; they do not require Databricks credentials or download the real model. A real-model smoke check can be run with `.\.venv\Scripts\python.exe scripts\smoke_embedding.py` once the model is available.
 
-Last local validation: Python 3.12.10, 64-bit; `24 passed`; Sentence Transformers smoke check resolved model commit `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, vector shape `(1, 384)`, norm `1.000000`. Databricks read-only validation could not start because the Databricks SDK found no configured unified authentication. No catalog/schema/table/volume changes were attempted.
+Last local validation: Python 3.12.10, 64-bit; `25 passed`; Sentence Transformers smoke check resolved model commit `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, vector shape `(1, 384)`, norm `1.000000`. Databricks read-only validation could not start because the Databricks SDK found no configured unified authentication. No catalog/schema/table/volume changes were attempted. See [the end-to-end validation report](docs/end_to_end_validation.md) for the current local/cloud status.
 
 Phase test files: ingestion/chunking (`tests/test_ingestion_processing.py`), embedding (`tests/test_embedding.py`), Databricks guards (`tests/test_databricks.py`, mocked), retrieval (`tests/test_retrieval.py`), grounding (`tests/test_rag.py`), and API (`tests/test_api.py`). The full suite is the final regression check.

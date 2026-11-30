@@ -8,7 +8,7 @@ from processing.chunking import chunk_document
 
 def test_extract_pdf_text_and_stable_document_id(tmp_path, monkeypatch):
     path = tmp_path / "guide.pdf"
-    path.write_bytes(b"%PDF-1.4 synthetic test")
+    path.write_bytes(b"%PDF-1.4\n%%EOF")
 
     class FakePage:
         def extract_text(self):
@@ -30,6 +30,7 @@ def test_extract_pdf_text_and_stable_document_id(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name,content,error", [
     ("empty.pdf", b"", "empty"), ("notes.txt", b"x", ".pdf"), ("bad.pdf", b"not a PDF", "header"),
+    ("truncated.pdf", b"%PDF-1.4\ntruncated", "EOF marker"),
 ])
 def test_pdf_validation_rejects_invalid_inputs(tmp_path, name, content, error):
     path = tmp_path / name
