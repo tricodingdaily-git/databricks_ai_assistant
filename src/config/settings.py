@@ -26,8 +26,8 @@ class Settings:
     databricks_profile: str | None = os.getenv("DATABRICKS_PROFILE")
     databricks_warehouse_id: str | None = os.getenv("DATABRICKS_WAREHOUSE_ID")
     databricks_catalog: str = os.getenv("DATABRICKS_CATALOG", "workspace")
-    databricks_schema: str = os.getenv("DATABRICKS_SCHEMA", "default")
-    databricks_volume: str | None = os.getenv("DATABRICKS_VOLUME")
+    databricks_schema: str = os.getenv("DATABRICKS_SCHEMA", "ai_agent")
+    databricks_volume: str | None = os.getenv("DATABRICKS_VOLUME", "ai_documents")
 
     @property
     def generated_dir(self) -> Path:

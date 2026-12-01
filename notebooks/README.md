@@ -1,3 +1,3 @@
 # Databricks notebooks
 
-Open `lakehouse_setup.py` from this folder in a Databricks Git folder. It performs read-only catalog/schema/table inspection by default. It never drops, truncates, or replaces an existing table. Any table creation step is an explicit, separately reviewed action in the reusable Databricks client.
+Open `lakehouse_setup.py` from this folder in a Databricks Git folder. It targets `workspace.ai_agent` and `/Volumes/workspace/ai_agent/ai_documents/`, but verifies these resources before use and never creates a schema or volume. It is inspection-only by default. Table creation and Delta merges require `execute_writes=true` plus the exact `WRITE workspace.ai_agent` confirmation, after all input and existing table schema checks pass. Existing tables are never dropped, replaced, or overwritten.

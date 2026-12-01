@@ -39,17 +39,28 @@ def export_jsonl(output: Path) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export local chunk metadata/vectors; optionally upload to a verified UC volume")
     parser.add_argument("--output", type=Path, default=settings.generated_dir / "databricks-ingest.jsonl")
-    parser.add_argument("--upload", action="store_true", help="Inspect target and upload into the configured existing volume")
+    parser.add_argument("--upload", action="store_true", help="Request upload (requires explicit write mode and confirmation)")
+    parser.add_argument("--execute-writes", action="store_true", help="Enable the explicitly requested volume upload")
+    parser.add_argument("--confirmation", default="", help="Must exactly equal: WRITE workspace.ai_agent")
     args = parser.parse_args()
     count = export_jsonl(args.output)
     print(f"Exported {count} chunks to {args.output}")
+    if args.upload and not args.execute_writes:
+        raise SystemExit("Upload requires --execute-writes and --confirmation 'WRITE workspace.ai_agent'")
+    if args.execute_writes and not args.upload:
+        raise SystemExit("--execute-writes is only valid together with --upload")
     if args.upload:
+        if args.confirmation != "WRITE workspace.ai_agent":
+            raise SystemExit("Confirmation mismatch; expected exactly: WRITE workspace.ai_agent")
         client = DatabricksClient()
         inspection = client.inspect_target()
-        print(f"Inspected {inspection['catalog']}.{inspection['schema']}: {len(inspection['tables'])} existing tables")
-        target = client.upload_jsonl(str(args.output), relative_path=f"ingest-{uuid.uuid4().hex}.jsonl")
+        print(f"Target: {inspection['catalog']}.{inspection['schema']}.{inspection['volume']}")
+        print(f"Planned action: upload validated JSONL to {inspection['volume_path']}/ingest-<uuid>.jsonl")
+        target = client.upload_jsonl(
+            str(args.output), relative_path=f"ingest-{uuid.uuid4().hex}.jsonl",
+            write_enabled=True, confirmation=args.confirmation)
         print(f"Uploaded staged data to verified volume path: {target}")
-        print("Next, run notebooks/lakehouse_setup.py in Databricks to validate and MERGE the staged rows.")
+        print("Next, run notebooks/lakehouse_setup.py in inspection mode to review the staged rows; Delta writes require separate explicit confirmation.")
 
 
 if __name__ == "__main__":

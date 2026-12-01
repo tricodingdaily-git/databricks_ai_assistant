@@ -1,13 +1,37 @@
-# Databricks setup checklist
+# Databricks setup and safe execution
 
-The configured catalog and schema are `workspace.default`. Start with a read-only inspection:
+The project is isolated to catalog `workspace`, dedicated schema `ai_agent`, and dedicated volume `ai_documents`; its volume root is `/Volumes/workspace/ai_agent/ai_documents/`. This is the configured target, **not a claim that the schema or volume exists**. The integration never falls back to `workspace.default` or `project1.default` and never creates a schema or volume automatically.
+
+Configure `DATABRICKS_HOST` and `DATABRICKS_WAREHOUSE_ID` using environment variables or a secure Databricks CLI profile. Credentials are resolved through Databricks unified authentication; do not place tokens in project files. The environment defaults are shown in `.env.example`.
+
+Start with a read-only inspection:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.inspect_databricks
 ```
 
-Provide a workspace URL and SQL warehouse ID using environment variables or configure a Databricks CLI profile. The SDK consumes unified authentication; the project does not store tokens. Inspection lists current tables and describes each known project table if present. If auth, warehouse access, catalog access, or schema access fails, stop before attempting writes.
+Inspection verifies the configured catalog, schema, volume, existing project table names, and required columns/types. Missing resources or access errors stop the run; no resource is created. Actual existence and grants must be checked in the intended workspace before proceeding.
 
-The write path is idempotent and table-specific: it creates a missing table and uses Delta `MERGE` keyed by stable IDs. Existing tables are never dropped/replaced. Review table schemas and privileges before enabling ingestion. Set a verified volume name for file transfer; do not pass a local Windows path as a Databricks path.
+## Optional upload
 
-Free Edition offers serverless compute only and may restrict workspace features. Run the inspection against the actual workspace before relying on a volume, SQL warehouse, or Git folder workflow.
+Local JSONL export is safe and requires no workspace access:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.export_databricks --output data\generated\databricks-ingest.jsonl
+```
+
+An upload is a cloud write. It is disabled unless all three controls are supplied, and the JSONL is validated before contacting the Files API:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.export_databricks `
+  --output data\generated\databricks-ingest.jsonl `
+  --upload --execute-writes --confirmation "WRITE workspace.ai_agent"
+```
+
+## Optional Delta ingestion
+
+`notebooks/lakehouse_setup.py` runs inspection-only by default, including when an input path is supplied. It validates JSONL fields/types, non-null IDs and text, 384-dimensional finite normalized embeddings, source key uniqueness, and every existing target schema before any DDL/DML. Since Delta `MERGE` uses `whenMatchedUpdateAll` and `whenNotMatchedInsertAll`, each target must have the exact expected column set and compatible types; extra data columns are rejected. Databricks `DESCRIBE TABLE` metadata rows prefixed with `#` are ignored, but no additional table metadata columns are supported. The embeddings target must be `ARRAY<FLOAT>`; input JSON decimal vectors may infer as `ARRAY<DOUBLE>` and are explicitly cast to float after validation. Integer embedding arrays and existing `ARRAY<DOUBLE>` target columns are rejected. Existing tables are never replaced or dropped. Table merge keys are `doc_id` for bronze/silver/gold and `chunk_id` for chunks/embeddings.
+
+Only after reviewing the printed target and planned actions may an operator set `execute_writes=true` and enter the exact `WRITE workspace.ai_agent` confirmation. If validation fails, execution stops before any table creation or merge. This project does not create catalogs, schemas, or volumes.
+
+Free Edition behavior and permissions depend on the actual workspace configuration. A reachable SQL warehouse is needed for SDK Statement Execution; notebook Spark/Delta execution also depends on supported serverless compute and Unity Catalog permissions. These capabilities must be verified in the workspace. No cloud write is asserted or tested by local validation.

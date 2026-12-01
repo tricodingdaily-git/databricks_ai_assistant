@@ -2,6 +2,14 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from pathlib import Path
+
+from databricks.validation import (
+    TABLE_COLUMNS,
+    require_write_authorization,
+    validate_existing_table_schema,
+    validate_jsonl,
+)
 
 from config.settings import Settings, settings
 
@@ -25,6 +33,7 @@ class DatabricksClient:
 
     def __init__(self, config: Settings = settings, workspace_client=None) -> None:
         self.config = config
+        self._validate_configured_target()
         if not config.databricks_warehouse_id:
             raise DatabricksConfigurationError("Set DATABRICKS_WAREHOUSE_ID before connecting")
         if workspace_client is not None:
@@ -37,6 +46,19 @@ class DatabricksClient:
     @property
     def qualified_schema(self) -> str:
         return f"{self._ident(self.config.databricks_catalog)}.{self._ident(self.config.databricks_schema)}"
+
+    @property
+    def volume_path(self) -> str:
+        return f"/Volumes/{self.config.databricks_catalog}/{self.config.databricks_schema}/{self.config.databricks_volume}"
+
+    def _validate_configured_target(self) -> None:
+        expected = ("workspace", "ai_agent", "ai_documents")
+        actual = (self.config.databricks_catalog, self.config.databricks_schema, self.config.databricks_volume)
+        if actual != expected:
+            raise DatabricksConfigurationError(
+                "Databricks target is fixed to catalog workspace, schema ai_agent, and volume ai_documents; "
+                "configure those exact values. No fallback target is used."
+            )
 
     @staticmethod
     def _ident(value: str) -> str:
@@ -73,38 +95,59 @@ class DatabricksClient:
         return QueryResult(columns, rows)
 
     def inspect_target(self) -> dict[str, object]:
+        catalogs_result = self.execute("SHOW CATALOGS")
+        catalog_col = next((i for i, name in enumerate(catalogs_result.columns)
+                            if name.casefold() == "catalog"), 0)
+        catalogs = {str(row[catalog_col]) for row in catalogs_result.rows if len(row) > catalog_col}
+        if self.config.databricks_catalog not in catalogs:
+            raise DatabricksConfigurationError(f"Configured catalog {self.config.databricks_catalog!r} was not found")
+        schemas_result = self.execute(f"SHOW SCHEMAS IN {self._ident(self.config.databricks_catalog)}")
+        schema_col = next((i for i, name in enumerate(schemas_result.columns)
+                           if name.casefold() in ("database_name", "schema_name", "namespace")), 0)
+        schemas = {str(row[schema_col]) for row in schemas_result.rows if len(row) > schema_col}
+        if self.config.databricks_schema not in schemas:
+            raise DatabricksConfigurationError(
+                f"Configured schema {self.config.databricks_catalog}.{self.config.databricks_schema} was not found"
+            )
         tables = self.execute(f"SHOW TABLES IN {self.qualified_schema}")
         existing = {str(row[1]) for row in tables.rows if len(row) > 1}
         descriptions = {}
         for name in TABLE_NAMES:
             if name in existing:
                 descriptions[name] = self.execute(f"DESCRIBE TABLE {self.qualified_schema}.{self._ident(name)}")
+                validate_existing_table_schema(name, descriptions[name].rows)
         volumes = self.execute(f"SHOW VOLUMES IN {self.qualified_schema}")
         volume_col = next((i for i, name in enumerate(volumes.columns) if name.casefold() == "name"), 2)
         volume_names = [str(row[volume_col]) for row in volumes.rows if len(row) > volume_col]
+        if self.config.databricks_volume not in volume_names:
+            raise DatabricksConfigurationError(
+                f"Configured volume {self.config.databricks_volume!r} was not found in {self.qualified_schema}"
+            )
         return {"catalog": self.config.databricks_catalog, "schema": self.config.databricks_schema,
+                "volume": self.config.databricks_volume, "volume_path": self.volume_path,
+                "catalogs": sorted(catalogs), "schemas": sorted(schemas),
                 "tables": sorted(existing), "project_tables": {name: name in existing for name in TABLE_NAMES},
                 "descriptions": descriptions, "volumes": volume_names}
 
-    def create_missing_tables(self) -> list[str]:
-        """Create absent target tables after inspection; never replace existing tables."""
+    def create_missing_tables(self, *, input_path: str | Path | None = None,
+                              write_enabled: bool = False, confirmation: str = "") -> list[str]:
+        """Create absent target tables only after explicit, confirmed write authorization."""
+        require_write_authorization(write_enabled, confirmation, self.config.databricks_catalog,
+                                    self.config.databricks_schema)
+        if input_path is None:
+            raise DatabricksConfigurationError("A validated JSONL input_path is required before table creation")
+        validate_jsonl(input_path)
         inspection = self.inspect_target()
         existing = set(inspection["tables"])
-        schemas = {
-            "ai_docs_bronze": ("doc_id STRING, source_name STRING, source_path STRING, content_sha256 STRING, category STRING, ingested_at TIMESTAMP", {"doc_id", "source_name", "source_path", "content_sha256", "category", "ingested_at"}),
-            "ai_docs_silver": ("doc_id STRING, source_name STRING, content_sha256 STRING, category STRING, page_count INT, extracted_text STRING, processed_at TIMESTAMP", {"doc_id", "source_name", "content_sha256", "category", "page_count", "extracted_text", "processed_at"}),
-            "ai_docs_chunks": ("chunk_id STRING, doc_id STRING, chunk_index INT, page_number INT, chunk_text STRING, category STRING, source_name STRING", {"chunk_id", "doc_id", "chunk_index", "page_number", "chunk_text", "category", "source_name"}),
-            "ai_docs_embeddings": ("chunk_id STRING, model_version STRING, dimension INT, embedding ARRAY<FLOAT>", {"chunk_id", "model_version", "dimension", "embedding"}),
-            "ai_docs_gold": ("doc_id STRING, source_name STRING, category STRING, chunk_count INT, quality_pass BOOLEAN, refreshed_at TIMESTAMP", {"doc_id", "source_name", "category", "chunk_count", "quality_pass", "refreshed_at"}),
-        }
+        schemas = {name: (", ".join(f"{column} {kind.upper()}" for column, kind in columns.items()), set(columns))
+                   for name, columns in TABLE_COLUMNS.items()}
         for name in existing.intersection(schemas):
-            observed = inspection["descriptions"][name]
-            actual_columns = {str(row[0]).strip().casefold() for row in observed.rows
-                              if row and row[0] and not str(row[0]).startswith("#")}
-            missing = schemas[name][1] - actual_columns
-            if missing:
-                raise DatabricksConfigurationError(
-                    f"Existing table {name} is missing required columns {sorted(missing)}; no tables were changed")
+            validate_existing_table_schema(name, inspection["descriptions"][name].rows)
+        missing = [name for name in schemas if name not in existing]
+        print(f"Write target: {inspection['catalog']}.{inspection['schema']}")
+        print(f"Configured volume: {inspection['volume']} ({inspection['volume_path']}/)")
+        print(f"Existing project tables: {sorted(existing.intersection(schemas))}")
+        print("Planned DDL actions: " + (", ".join(f"CREATE {name}" for name in missing) if missing else "none"))
         created = []
         for name, (columns, _) in schemas.items():
             if name not in existing:
@@ -113,24 +156,38 @@ class DatabricksClient:
         return created
 
     def verify_volume(self, volume_name: str | None = None) -> str:
+        inspection = self.inspect_target()
         requested = volume_name or self.config.databricks_volume
         if not requested:
             raise DatabricksConfigurationError("Set DATABRICKS_VOLUME to an existing Unity Catalog volume")
         if not all(ch.isalnum() or ch == "_" for ch in requested):
             raise ValueError("Invalid Unity Catalog volume name")
-        volume_result = self.execute(f"SHOW VOLUMES IN {self.qualified_schema}")
-        rows = volume_result.rows
-        volume_col = next((i for i, name in enumerate(volume_result.columns) if name.casefold() == "name"), 2)
-        if not any(len(row) > volume_col and row[volume_col] == requested for row in rows):
+        if requested != self.config.databricks_volume:
+            raise DatabricksConfigurationError("Only the configured project volume ai_documents may be used")
+        if requested not in inspection["volumes"]:
             raise DatabricksConfigurationError(f"Volume {requested!r} was not found in {self.qualified_schema}")
-        return f"/Volumes/{self.config.databricks_catalog}/{self.config.databricks_schema}/{requested}"
+        return self.volume_path
 
-    def upload_jsonl(self, local_path: str, *, relative_path: str = "ingest.jsonl") -> str:
+    @staticmethod
+    def validate_volume_path(path: str, volume_root: str) -> str:
+        normalized_root = volume_root.rstrip("/") + "/"
+        normalized_path = path.replace("\\", "/")
+        if not normalized_path.startswith(normalized_root) or ".." in normalized_path.split("/"):
+            raise DatabricksConfigurationError(f"Path must be inside configured project volume {volume_root}")
+        return normalized_path
+
+    def upload_jsonl(self, local_path: str, *, relative_path: str = "ingest.jsonl",
+                     write_enabled: bool = False, confirmation: str = "") -> str:
+        require_write_authorization(write_enabled, confirmation, self.config.databricks_catalog,
+                                    self.config.databricks_schema)
+        validate_jsonl(local_path)
         volume_path = self.verify_volume()
         safe_relative = relative_path.replace("\\", "/").strip("/")
         if not safe_relative or ".." in safe_relative.split("/"):
             raise ValueError("relative_path must be a safe path inside the verified volume")
-        target = f"{volume_path}/{safe_relative}"
+        target = self.validate_volume_path(f"{volume_path}/{safe_relative}", volume_path)
+        print(f"Write target: {self.config.databricks_catalog}.{self.config.databricks_schema}.{self.config.databricks_volume}")
+        print(f"Planned action: upload validated JSONL to {target}")
         with open(local_path, "rb") as stream:
             self.workspace.files.upload(file_path=target, contents=stream.read(), overwrite=False)
         return target
