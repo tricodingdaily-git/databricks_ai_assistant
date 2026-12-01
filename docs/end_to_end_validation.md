@@ -1,31 +1,69 @@
 # End-to-end validation report
 
-**Run date:** 2026-11-30  
-**Workspace:** `C:\freelance_project\ai_agent`  
-**Python:** 3.12.10, 64-bit  
+**Run date:** 2026-12-01
+**Project path:** `C:\freelance_project\ai_agent`
+**Python:** 3.12.10, 64-bit
 **Git branch:** `main`
+
+No Databricks workspace hostname or personal account identifiers are recorded in this report.
+
+## Current read-only cloud and GitHub validation (2026-12-01)
+
+### Databricks authentication and workspace discovery
+
+- Databricks CLI **1.28.0** is installed. OAuth authentication succeeded, and the current-user check succeeded. Personal identity fields are intentionally omitted.
+- Discovered catalogs: `workspace`, `system`, `samples`, `project1`.
+- Discovered schemas: `workspace.default`, `workspace.information_schema`, `project1.default`, `project1.information_schema`.
+- Existing volume: `project1.default.ai_documents`. Its read-only listing showed four PDFs. This is pre-existing workspace content; its relationship to or ownership by this project has not been established. No file contents are described here.
+- Warehouse: **Serverless Starter Warehouse**, size **2X-Small**, state **STOPPED**. It was not started.
+- These checks verified metadata visibility only. Table write privileges, volume write privileges, and the schemas of the project's target tables have not been tested.
+- No catalogs, schemas, volumes, tables, files, warehouses, or other workspace objects were created, modified, started, uploaded, or deleted.
+
+### Historical result (2026-11-30)
+
+The earlier check ran in a shell where the CLI and OAuth profile were unavailable; the SDK could not authenticate, and an anonymous current-user request returned HTTP 401. That historical result is superseded by the authenticated read-only checks above.
+
+### Local repository and GitHub readiness
+
+- Local branch is `main`; local phase/feature commits are present.
+- Remote `origin` is configured. The GitHub repository was verified empty. `git fetch origin` completed successfully. No push, pull, reset, rebase, or history rewrite was performed.
+- `.gitignore` covers `.env`, private PDFs, generated database/index/vector files, model directories, local runtimes, and generated data/logs. The credential scan found no token-shaped values or populated secret assignments. `.env.example` is the only tracked environment template; no actual `.env` is present.
+- The local synthetic PDF and generated SQLite/FAISS artifacts are ignored. No private PDF, database, vector index, model-weight, or log file is tracked.
+
+### Static Databricks compatibility review
+
+- Installed local package versions: Databricks SDK **0.171.0**, PySpark **3.5.10**, Sentence Transformers **6.3.0**, FAISS CPU **1.16.0**, CPU PyTorch **2.15.0+cpu**. PySpark imported successfully under Python **3.12.10**. Apache Spark 3.5 installation documentation lists Python 3.8 and above as supported; that establishes local package compatibility, not Databricks workspace compatibility. [PySpark 3.5 installation](https://spark.apache.org/docs/3.5.9/api/python/getting_started/install.html)
+- Project dependencies are declared in `pyproject.toml` and installed through `requirements.txt`. The cloud path needs `databricks-sdk`, and its notebook needs Databricks-provided PySpark and Delta APIs (`delta.tables.DeltaTable`). The local package does not include `delta-spark` or establish a local Delta runtime; Delta operations in this design run in the Databricks notebook/runtime.
+- The SDK path uses SQL Statement Execution for read-only `SHOW TABLES` / `SHOW VOLUMES` inspection and only creates missing Delta tables after inspection/schema checks. The notebook validates staged rows and merges records into the five Delta tables. No `DROP`, `CREATE OR REPLACE`, or `TRUNCATE` operation is present in the reviewed path. These write calls have **not** been cloud-tested.
+- SQL Statement Execution requires a reachable SQL warehouse and workspace permissions. For Unity Catalog table writes, expect catalog/schema usage permissions, `CREATE TABLE` for missing tables, and table-level read/modify access for merges. Exact grants were not checked.
+- Volume listing and transfer require a Unity Catalog-enabled workspace, `USE CATALOG`, `USE SCHEMA`, and volume privileges. Reads need `READ VOLUME`; adding/updating files needs `READ VOLUME` and `WRITE VOLUME`. The SDK upload path first verifies a named existing volume and targets `/Volumes/<catalog>/<schema>/<volume>/...`; it does not create a volume. [Volume privileges](https://docs.databricks.com/aws/en/volumes/privileges) · [Volume path/runtime requirements](https://docs.databricks.com/aws/en/volumes)
+- Free Edition currently provides serverless-only compute and one SQL warehouse limited to 2X-Small, subject to quotas. This design uses the SQL warehouse for the SDK Statement Execution API, serverless Spark for notebook `MERGE`, and local FAISS for retrieval; it does not require Databricks AI Search direct vector access. The authenticated workspace identity and warehouse metadata were verified read-only; compute execution, permissions, and compatibility of actual cloud writes remain unverified. [Free Edition limitations](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations)
 
 ## Status summary
 
+The local application results below are historical checks from 2026-11-30. The cloud and GitHub rows reflect the latest read-only PowerShell checks from 2026-12-01.
+
 | Area | Status | Evidence / limit |
 |---|---|---|
-| Local API and UI startup | Locally tested | FastAPI `/health` returned HTTP 200 with an index; Streamlit `/_stcore/health` returned HTTP 200. |
-| PDF ingestion, extraction, chunking | Locally tested | One synthetic PDF extracted (1 page, 299 characters) and produced 1 chunk. |
-| Invalid document handling | Locally tested | Wrong extension, invalid PDF header, and missing EOF marker were rejected. A malformed file initially stalled `pypdf`; a pre-parse EOF check was added and retested. |
-| Embedding generation | Locally tested | CPU `all-MiniLM-L6-v2`, revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, shape `(1, 384)`, norm `1.000000`. |
-| FAISS semantic retrieval | Locally tested | Real model and local FAISS index returned the synthetic source; observed cosine score `0.5170` for a validation query. |
-| Keyword and hybrid retrieval | Locally tested | Keyword score `0.6667`; API `/search` returned the synthetic source with an RRF score of `0.016393`. RRF values are ranking scores, not cosine similarity. |
-| RAG context and citations | Locally tested with a deterministic provider | A local API `TestClient` used the real retriever and a fake provider; response cited `[1]` and returned the matching PDF/page reference. |
-| No-result behavior | Locally tested | `/chat` with a non-matching category returned the safe no-evidence response and no references. |
-| Real LLM provider | Unverified | No `OPENAI_API_KEY` is configured. The running default `/chat` returned HTTP 503 for a matching document, as designed. No external LLM request was made. |
-| PDF upload UI/API | Not implemented / unverified | Code inspection found no FastAPI upload route and no Streamlit file picker. Validation used the documented local ingestion CLI. No feature was added. |
-| Databricks authentication/connectivity | Unverified | No CLI, user `.databrickscfg`, workspace host, profile, token, client ID/secret, or warehouse ID was present. SDK default authentication failed before a workspace request. |
-| Catalogs, schemas, volumes, permissions | Unverified | Could not query the workspace. No cloud DDL, upload, or table operation was attempted. |
-| Local-to-cloud transfer and Delta records | Unverified | No authenticated workspace or verified volume was available; Delta tables were not read or written. |
-| Databricks semantic retrieval / cloud-grounded answers | Unverified | Depends on the untested transfer and Delta path. Current semantic retrieval is local FAISS. |
-| GitHub remote / push | Unverified / not configured | Local `main` history is present; no `origin` URL was configured and no push was made. |
+| Local API and UI startup | Historical local test | FastAPI `/health` and Streamlit `/_stcore/health` both returned HTTP 200 on 2026-11-30. |
+| PDF ingestion, extraction, chunking | Historical local test | One synthetic PDF extracted (1 page, 299 characters) and produced 1 chunk. |
+| Invalid document handling | Historical local test | Wrong extension, invalid PDF header, and missing EOF marker were rejected; the EOF precheck fixed a parser stall. |
+| Embedding generation | Historical local test | CPU `all-MiniLM-L6-v2`, revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, shape `(1, 384)`, norm `1.000000`. |
+| FAISS semantic retrieval | Historical local test | Real model and local FAISS index returned the synthetic source; observed cosine score `0.5170`. |
+| Keyword and hybrid retrieval | Historical local test | Keyword score `0.6667`; API `/search` returned the synthetic source with RRF score `0.016393` (a ranking score, not cosine similarity). |
+| RAG context and citations | Historical local test with deterministic provider | Real local retrieval plus fake provider returned citation `[1]` and its source reference. |
+| No-result behavior | Historical local test | `/chat` returned a safe no-evidence response and no references for a non-matching category. |
+| Real LLM provider | Unverified | Prior local check had no `OPENAI_API_KEY`; no external LLM call was made. |
+| PDF upload UI/API | Not implemented / unverified | No upload route or Streamlit file picker; CLI ingestion was tested instead. |
+| Databricks CLI authentication | Cloud-tested, read-only | CLI 1.28.0; OAuth authentication and current-user check succeeded. Identity fields omitted. |
+| Databricks catalog/schema discovery | Cloud-tested, read-only | Catalogs and schemas are listed in the current validation section above. |
+| Databricks volume and warehouse discovery | Cloud-tested, read-only | Existing volume and file count are listed above; Serverless Starter Warehouse is 2X-Small and STOPPED. |
+| Databricks table/volume write permissions | Unverified | Metadata discovery succeeded; table write grants and volume write grants were not tested. |
+| Local-to-cloud transfer and Delta records | Unverified | No upload or Delta table write/read test was performed. |
+| Databricks semantic retrieval / cloud-grounded answers | Unverified | Cloud records and retrieval have not been tested; semantic retrieval remains locally tested with FAISS. |
+| GitHub remote | Read-only verified | `origin` is configured and the remote repository is empty. No push has been performed. |
 
-## Local procedure and results
+## Historical local procedure and results (2026-11-30)
 
 The README commands were used with the project-local Python executable. A synthetic PDF and a truncated test PDF were written only under ignored `data/sample_documents/`. The malformed fixture was removed after validation; the valid synthetic PDF remains ignored for repeatable local checks.
 
@@ -56,35 +94,26 @@ Local checks completed:
 - Invalid extension, invalid header, and truncated PDF checks rejected input before indexing.
 - Full suite: **25 passed**. `pip check`: **No broken requirements found**.
 
-## Git and artifact review
+## Historical Git and artifact review (2026-11-30)
 
-- `main` was clean before the PDF validation fix. No remote is set.
+- At that historical point, `main` was clean before the PDF validation fix and no remote was set.
 - The workspace scan found no token-shaped strings or populated secret environment assignments. The tracked `.env.example` contains variable placeholders only.
 - No PDFs, model weights, FAISS index, NumPy arrays, or SQLite databases are tracked. The generated SQLite/FAISS artifacts under `data/generated/` and the synthetic PDF are ignored by Git. Hugging Face cached model weights live outside this repository in the user's profile cache.
-- GitHub repository name alone does not identify an owner or clone URL, so `origin` was left unset. Nothing was pushed.
+- Historical result (2026-11-30): no remote was configured at that time. This was superseded by the current read-only verification above; nothing has been pushed.
 
-## Databricks configuration and Free Edition compatibility
+## Static Databricks compatibility review
 
-The local environment had no Databricks CLI or `~/.databrickscfg`; the common host/profile/token/client-credential/warehouse environment variables were absent. `WorkspaceClient()` reported that it could not configure default authentication. This means catalog names, schema names, volumes, privileges, and existing table schemas are **not observed** in this run. The configured project target remains `workspace.default` in code, but its existence and access were not verified here. No existing table was modified or deleted.
+The local package review remains static and is separate from cloud-write validation. Installed local versions were Databricks SDK **0.171.0**, PySpark **3.5.10**, Sentence Transformers **6.3.0**, FAISS CPU **1.16.0**, and CPU PyTorch **2.15.0+cpu**. PySpark imported under Python **3.12.10**; Apache Spark 3.5 documentation lists Python 3.8 and above as supported. [PySpark 3.5 installation](https://spark.apache.org/docs/3.5.9/api/python/getting_started/install.html)
 
-The current official Free Edition documentation describes serverless-only compute, one SQL warehouse up to 2X-Small, quota limits, and Unity Catalog enabled by default for Free Edition workspaces. The application uses local FAISS and does not depend on Databricks AI Search direct vector access. Unity Catalog volumes require Unity Catalog-enabled compute and a SQL warehouse or supported Databricks Runtime. These constraints appear compatible with the intended SQL Statement Execution + Unity Catalog Delta/volume workflow, but actual workspace availability and permissions remain unverified. [Free Edition limitations](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations) · [Free Edition Unity Catalog tutorial](https://docs.databricks.com/aws/en/getting-started/dataframes) · [Unity Catalog requirements](https://docs.databricks.com/aws/en/data-governance/unity-catalog/requirements) · [Volumes](https://docs.databricks.com/aws/en/volumes)
+The application uses SQL Statement Execution for catalog SQL and requires a SQL warehouse for those calls. The notebook uses Databricks-provided PySpark and Delta APIs (`delta.tables.DeltaTable`); the local environment does not provide a local Delta runtime. The project uses local FAISS and does not require Databricks AI Search direct vector access.
 
-For secure user authentication, install the [official Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install) and use browser-based OAuth U2M; the CLI stores/manages short-lived credentials for its profile. Do not send or paste tokens into this repository or chat. Once the workspace URL is known, configure a named profile, for example:
-
-```powershell
-databricks auth login --host https://<workspace-url> --profile lakehouse-ai
-databricks auth profiles
-$env:DATABRICKS_PROFILE = 'lakehouse-ai'
-$env:DATABRICKS_WAREHOUSE_ID = '<SQL-warehouse-id>'
-```
-
-The workspace URL and SQL warehouse ID are still needed. After authentication, the next step is read-only inspection with `scripts/inspect_databricks.py`; only after reviewing actual objects and permissions should volume upload or Delta `MERGE` be attempted. OAuth U2M setup details: [Databricks CLI authentication](https://docs.databricks.com/aws/en/dev-tools/cli/authentication) · [OAuth U2M](https://docs.databricks.com/aws/en/dev-tools/auth/oauth-u2m).
+Free Edition has serverless-only compute and one SQL warehouse up to 2X-Small, subject to quotas. The discovered Serverless Starter Warehouse is 2X-Small but STOPPED. No warehouse was started. This is a static compatibility assessment, not a cloud write test. [Free Edition limitations](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations) · [Unity Catalog requirements](https://docs.databricks.com/aws/en/data-governance/unity-catalog/requirements) · [Volumes](https://docs.databricks.com/aws/en/volumes)
 
 ## Remaining external validation
 
-1. Configure CLI OAuth using the actual workspace URL and identify its SQL warehouse.
-2. Inspect the real catalog/schema/table/volume lists and privileges; compare existing table schemas before any write.
-3. Confirm the approved target schema and an existing writable volume. Do not assume `main.default` or create a volume implicitly.
-4. Upload the local JSONL export to that verified volume, run the notebook's schema/data-quality checks and Delta `MERGE`, and query back the synthetic document/chunk/embedding counts.
-5. Run Databricks-side retrieval and citation checks only after the cloud records are verified.
-6. Provide the exact GitHub repository URL/owner before setting `origin`. Push remains disabled until explicit approval.
+1. **Completed:** authenticated read-only current-user check and catalog/schema discovery.
+2. **Completed:** read-only discovery of `project1.default.ai_documents` and its four PDFs; this volume is pre-existing and is not identified as project-owned.
+3. **Completed:** read-only discovery of the STOPPED Serverless Starter Warehouse; do not start it as part of this report update.
+4. **Remaining:** inspect existing project table names/schemas and the actual table/volume grants before selecting any write target. Do not infer that the existing volume or any schema belongs to this project.
+5. **Remaining:** after an approved schema/volume and warehouse are available, perform a separately authorized synthetic transfer, Delta `MERGE`, read-back, and cloud retrieval test. No cloud write has been tested.
+6. **GitHub:** `origin` is configured and the repository is verified empty. No push has been performed; wait for explicit approval before pushing.
