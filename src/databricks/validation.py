@@ -40,7 +40,7 @@ TABLE_COLUMNS = {
     },
     "ai_docs_gold": {
         "doc_id": "string", "source_name": "string", "category": "string",
-        "chunk_count": "int", "quality_pass": "boolean", "refreshed_at": "timestamp",
+        "chunk_count": "bigint", "quality_pass": "boolean", "refreshed_at": "timestamp",
     },
 }
 
@@ -146,6 +146,46 @@ def validate_existing_table_schema(table: str, columns: Iterable[tuple[str, str]
             f"Existing table {table} schema mismatch; missing={missing}; "
             f"unexpected={unexpected}; incompatible={incompatible}"
         )
+
+
+def validate_source_schema(table: str, columns: Iterable[tuple[str, str]], merge_key: str) -> None:
+    """Require exact target column names and compatible types in a generated MERGE source."""
+    if table not in TABLE_COLUMNS:
+        raise ValueError(f"Unknown source table {table!r}")
+    expected = TABLE_COLUMNS[table]
+    expected_key = MERGE_KEYS[table]
+    if merge_key != expected_key:
+        raise ValueError(f"Source {table} must use merge key {expected_key!r}, found {merge_key!r}")
+
+    observed_rows = [(str(name), normalize_spark_type(str(data_type))) for name, data_type in columns]
+    names = [name for name, _ in observed_rows]
+    observed = dict(observed_rows)
+    missing = sorted(set(expected) - set(names))
+    unexpected = sorted(set(names) - set(expected))
+    duplicate_names = sorted({name for name in names if names.count(name) > 1})
+    incompatible = sorted(
+        f"{name}: expected {kind}, found {observed[name]}"
+        for name, kind in expected.items()
+        if name in observed and not compatible_type(kind, observed[name])
+    )
+    if missing or unexpected or duplicate_names or incompatible:
+        raise ValueError(
+            f"Source {table} schema mismatch; missing={missing}; unexpected={unexpected}; "
+            f"duplicate={duplicate_names}; incompatible={incompatible}"
+        )
+    if merge_key not in names:
+        raise ValueError(f"Source {table} is missing merge key {merge_key!r}")
+
+
+def validate_source_merge_key_uniqueness(table: str, merge_key: str, duplicate_count: int) -> None:
+    """Reject a generated MERGE source when its expected key is duplicated."""
+    if table not in MERGE_KEYS:
+        raise ValueError(f"Unknown source table {table!r}")
+    expected_key = MERGE_KEYS[table]
+    if merge_key != expected_key:
+        raise ValueError(f"Source {table} must use merge key {expected_key!r}, found {merge_key!r}")
+    if duplicate_count:
+        raise ValueError(f"Source for {table} contains duplicate MERGE key {merge_key}")
 
 
 def normalize_spark_type(data_type: str) -> str:

@@ -2,29 +2,38 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from databricks.sdk.service.sql import ExecuteStatementRequestOnWaitTimeout
 
 from config.settings import Settings
 from databricks.client import DatabricksClient, DatabricksConfigurationError
 from databricks.validation import (
     InputValidationError,
+    MERGE_KEYS,
     TABLE_COLUMNS,
     validate_existing_table_schema,
     validate_jsonl,
+    validate_source_merge_key_uniqueness,
+    validate_source_schema,
 )
 
 
 class FakeWorkspace:
-    def __init__(self, *, existing=(), mismatch=False, catalog=True, schema=True, volume=True):
+    def __init__(self, *, existing=(), mismatch=False, catalog=True, schema=True, volume=True,
+                 volume_columns=None, volume_rows=None):
         self.mutations = []
         self.statements = []
+        self.requests = []
         self.existing = set(existing)
         self.mismatch = mismatch
         self.extra_column = False
         self.missing_column = False
         self.has_catalog, self.has_schema, self.has_volume = catalog, schema, volume
+        self.volume_columns = ["database", "volumeName"] if volume_columns is None else volume_columns
+        self.volume_rows = volume_rows
         self.statement_execution = self
 
     def execute_statement(self, **kwargs):
+        self.requests.append(kwargs)
         sql = kwargs["statement"]
         self.statements.append(sql)
         if sql == "SHOW CATALOGS":
@@ -46,7 +55,10 @@ class FakeWorkspace:
             rows = [(name, kind, "") for name, kind in types.items()]
             columns = ["col_name", "data_type", "comment"]
         elif sql.startswith("SHOW VOLUMES"):
-            rows, columns = ([('workspace', 'ai_agent', 'ai_documents', '', '')] if self.has_volume else []), ["catalog_name", "schema_name", "name", "comment", "storage_location"]
+            rows = self.volume_rows
+            if rows is None:
+                rows = [["ai_agent", "ai_documents"]] if self.has_volume else []
+            columns = self.volume_columns
         else:
             self.mutations.append(sql)
             rows, columns = [], []
@@ -71,6 +83,59 @@ def test_inspection_default_is_read_only_and_reports_isolated_target():
     with pytest.raises(PermissionError, match="Writes are disabled"):
         client.create_missing_tables()
     assert not fake.mutations
+
+
+def test_execute_statement_passes_sdk_wait_timeout_enum():
+    fake = FakeWorkspace()
+    client = DatabricksClient(make_settings(), workspace_client=fake)
+
+    client.execute("SHOW CATALOGS")
+
+    assert fake.requests[0]["on_wait_timeout"] is ExecuteStatementRequestOnWaitTimeout.CONTINUE
+    assert not isinstance(fake.requests[0]["on_wait_timeout"], str)
+
+
+@pytest.mark.parametrize("columns", [
+    ["database", "volumeName"],
+    ["DATABASE", "VOLUMENAME"],
+])
+def test_inspection_finds_volume_from_two_column_show_volumes_result(columns):
+    fake = FakeWorkspace(volume_columns=columns, volume_rows=[["ai_agent", "ai_documents"]])
+    result = DatabricksClient(make_settings(), workspace_client=fake).inspect_target()
+
+    assert result["volumes"] == ["ai_documents"]
+    assert result["volume_path"] == "/Volumes/workspace/ai_agent/ai_documents"
+
+
+def test_inspection_preserves_legacy_named_volume_result_shape():
+    fake = FakeWorkspace(
+        volume_columns=["catalog_name", "schema_name", "name", "comment", "storage_location"],
+        volume_rows=[["workspace", "ai_agent", "ai_documents", "", ""]],
+    )
+
+    assert DatabricksClient(make_settings(), workspace_client=fake).inspect_target()["volumes"] == ["ai_documents"]
+
+
+def test_inspection_reports_different_volume_as_missing():
+    fake = FakeWorkspace(volume_rows=[["ai_agent", "another_volume"]])
+
+    with pytest.raises(DatabricksConfigurationError, match="volume 'ai_documents' was not found"):
+        DatabricksClient(make_settings(), workspace_client=fake).inspect_target()
+
+
+def test_inspection_reports_empty_volume_result_as_missing():
+    fake = FakeWorkspace(volume=False)
+
+    with pytest.raises(DatabricksConfigurationError, match="volume 'ai_documents' was not found"):
+        DatabricksClient(make_settings(), workspace_client=fake).inspect_target()
+
+
+def test_inspection_rejects_unexpected_volume_result_schema():
+    fake = FakeWorkspace(volume_columns=["first", "second"],
+                         volume_rows=[["ai_agent", "ai_documents"]])
+
+    with pytest.raises(DatabricksConfigurationError, match="Unexpected SHOW VOLUMES result schema"):
+        DatabricksClient(make_settings(), workspace_client=fake).inspect_target()
 
 
 @pytest.mark.parametrize("schema_issue,match", [
@@ -236,3 +301,58 @@ def test_volume_path_must_stay_inside_configured_root():
                  root + "/../other/a.jsonl", root + "-other/a.jsonl"):
         with pytest.raises(DatabricksConfigurationError, match="inside configured project volume"):
             DatabricksClient.validate_volume_path(path, root)
+
+
+def source_columns(table):
+    return list(TABLE_COLUMNS[table].items())
+
+
+def test_embedding_source_requires_explicit_embedding_column_name():
+    columns = source_columns("ai_docs_embeddings")
+    columns[-1] = ("CAST(embedding AS ARRAY<FLOAT>)", "array<float>")
+    with pytest.raises(ValueError, match=r"Source ai_docs_embeddings schema mismatch.*embedding"):
+        validate_source_schema("ai_docs_embeddings", columns, MERGE_KEYS["ai_docs_embeddings"])
+
+
+def test_gold_chunk_count_is_bigint_and_source_accepts_long_type():
+    assert TABLE_COLUMNS["ai_docs_gold"]["chunk_count"] == "bigint"
+    validate_source_schema("ai_docs_gold", source_columns("ai_docs_gold"), MERGE_KEYS["ai_docs_gold"])
+    int_count = [(name, "int" if name == "chunk_count" else kind)
+                 for name, kind in source_columns("ai_docs_gold")]
+    with pytest.raises(ValueError, match=r"chunk_count: expected bigint, found int"):
+        validate_source_schema("ai_docs_gold", int_count, MERGE_KEYS["ai_docs_gold"])
+
+
+def test_source_schema_rejects_missing_columns():
+    columns = [column for column in source_columns("ai_docs_chunks") if column[0] != "chunk_text"]
+    with pytest.raises(ValueError, match=r"Source ai_docs_chunks schema mismatch.*missing=\['chunk_text'\]"):
+        validate_source_schema("ai_docs_chunks", columns, MERGE_KEYS["ai_docs_chunks"])
+
+
+def test_source_schema_rejects_unexpected_columns():
+    columns = source_columns("ai_docs_chunks") + [("unexpected", "string")]
+    with pytest.raises(ValueError, match=r"Source ai_docs_chunks schema mismatch.*unexpected=\['unexpected'\]"):
+        validate_source_schema("ai_docs_chunks", columns, MERGE_KEYS["ai_docs_chunks"])
+
+
+def test_source_schema_rejects_incompatible_types():
+    columns = [(name, "int" if name == "chunk_text" else kind)
+               for name, kind in source_columns("ai_docs_chunks")]
+    with pytest.raises(ValueError, match=r"chunk_text: expected string, found int"):
+        validate_source_schema("ai_docs_chunks", columns, MERGE_KEYS["ai_docs_chunks"])
+
+
+def test_source_schema_rejects_missing_merge_key():
+    columns = [column for column in source_columns("ai_docs_chunks") if column[0] != "chunk_id"]
+    with pytest.raises(ValueError, match=r"missing=\['chunk_id'\]"):
+        validate_source_schema("ai_docs_chunks", columns, MERGE_KEYS["ai_docs_chunks"])
+
+
+def test_source_schema_requires_expected_merge_key():
+    with pytest.raises(ValueError, match="must use merge key 'chunk_id'"):
+        validate_source_schema("ai_docs_chunks", source_columns("ai_docs_chunks"), "doc_id")
+
+
+def test_source_merge_key_uniqueness_rejects_duplicates():
+    with pytest.raises(ValueError, match="duplicate MERGE key chunk_id"):
+        validate_source_merge_key_uniqueness("ai_docs_chunks", "chunk_id", duplicate_count=1)

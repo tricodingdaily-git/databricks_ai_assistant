@@ -4,6 +4,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from databricks.sdk.service.sql import ExecuteStatementRequestOnWaitTimeout
+
 from databricks.validation import (
     TABLE_COLUMNS,
     require_write_authorization,
@@ -71,7 +73,7 @@ class DatabricksClient:
             warehouse_id=self.config.databricks_warehouse_id,
             statement=statement,
             wait_timeout="10s",
-            on_wait_timeout="CONTINUE",
+            on_wait_timeout=ExecuteStatementRequestOnWaitTimeout.CONTINUE,
         )
         deadline = time.monotonic() + timeout_seconds
         def state_value(current):
@@ -117,8 +119,26 @@ class DatabricksClient:
                 descriptions[name] = self.execute(f"DESCRIBE TABLE {self.qualified_schema}.{self._ident(name)}")
                 validate_existing_table_schema(name, descriptions[name].rows)
         volumes = self.execute(f"SHOW VOLUMES IN {self.qualified_schema}")
-        volume_col = next((i for i, name in enumerate(volumes.columns) if name.casefold() == "name"), 2)
+        normalized_columns = [name.casefold().replace("_", "") for name in volumes.columns]
+        volume_col = next((i for i, name in enumerate(normalized_columns)
+                           if name in ("name", "volumename", "volume")), None)
+        if volume_col is None:
+            # Older result shapes may expose the volume name as the third field.
+            scope_columns = {"catalog", "catalogname", "database", "databasename", "schema", "schemaname"}
+            if (len(normalized_columns) > 2
+                    and normalized_columns[0] in scope_columns
+                    and normalized_columns[1] in scope_columns):
+                volume_col = 2
+            else:
+                raise DatabricksConfigurationError(
+                    "Unexpected SHOW VOLUMES result schema: expected a name/volumeName column "
+                    f"or a supported three-column scope shape; found {list(volumes.columns)!r}"
+                )
         volume_names = [str(row[volume_col]) for row in volumes.rows if len(row) > volume_col]
+        if any(len(row) <= volume_col for row in volumes.rows):
+            raise DatabricksConfigurationError(
+                f"Unexpected SHOW VOLUMES row shape for columns {list(volumes.columns)!r}"
+            )
         if self.config.databricks_volume not in volume_names:
             raise DatabricksConfigurationError(
                 f"Configured volume {self.config.databricks_volume!r} was not found in {self.qualified_schema}"

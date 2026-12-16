@@ -7,12 +7,56 @@ for candidate in (os.path.abspath("src"), os.path.abspath(os.path.join("..", "sr
     if os.path.isdir(candidate) and candidate not in sys.path:
         sys.path.insert(0, candidate)
 
-from databricks.validation import MERGE_KEYS, TABLE_COLUMNS, require_write_authorization, validate_existing_table_schema
+from databricks.validation import (
+    MERGE_KEYS,
+    TABLE_COLUMNS,
+    require_write_authorization,
+    validate_existing_table_schema,
+    validate_source_merge_key_uniqueness,
+    validate_source_schema,
+)
+from databricks.reporting import (
+    aggregate_input_metrics,
+    format_input_metrics,
+    input_count_status,
+    source_count_status,
+    table_status,
+    validation_status,
+)
 from pyspark.sql import functions as F
 
 catalog, schema, volume = "workspace", "ai_agent", "ai_documents"
 volume_root = f"/Volumes/{catalog}/{schema}/{volume}"
 tables = tuple(TABLE_COLUMNS)
+
+
+def volume_names_from_result(result):
+    """Read volume names from SHOW VOLUMES while supporting known result schemas."""
+    columns = [str(name) for name in result.columns]
+    normalized = [name.casefold().replace("_", "") for name in columns]
+    volume_column = next((index for index, name in enumerate(normalized)
+                          if name in {"name", "volumename", "volume"}), None)
+    if volume_column is None:
+        scope_columns = {"catalog", "catalogname", "database", "databasename", "schema", "schemaname"}
+        if (len(normalized) > 2
+                and normalized[0] in scope_columns
+                and normalized[1] in scope_columns):
+            volume_column = 2
+        else:
+            raise ValueError(
+                "Unexpected SHOW VOLUMES result schema: expected a name/volumeName column "
+                f"or a supported three-column scope shape; found {columns!r}"
+            )
+
+    rows = result.collect()
+    if any(len(row) <= volume_column for row in rows):
+        raise ValueError(f"Unexpected SHOW VOLUMES row shape for columns {columns!r}")
+    return {str(row[volume_column]) for row in rows}
+
+
+def writes_are_authorized(write_enabled, confirmation):
+    return bool(write_enabled) and confirmation == f"WRITE {catalog}.{schema}"
+
 
 dbutils.widgets.text("input_path", "", "JSONL path inside the project volume (optional)")
 dbutils.widgets.dropdown("execute_writes", "false", ["false", "true"], "Enable CREATE/MERGE writes")
@@ -29,7 +73,8 @@ if schema not in schema_names:
     raise ValueError(f"Configured project schema {catalog}.{schema} does not exist; inspection will not create it")
 
 print(f"Target volume: {catalog}.{schema}.{volume}")
-volume_names = {str(row[2]) for row in spark.sql(f"SHOW VOLUMES IN `{catalog}`.`{schema}`").collect()}
+volume_result = spark.sql(f"SHOW VOLUMES IN `{catalog}`.`{schema}`")
+volume_names = volume_names_from_result(volume_result)
 if volume not in volume_names:
     raise ValueError(f"Configured project volume {catalog}.{schema}.{volume} does not exist; inspection will not create it")
 print(f"Configured volume path: {volume_root}/")
@@ -47,16 +92,16 @@ for table in tables:
 input_path = dbutils.widgets.get("input_path").strip()
 write_enabled = dbutils.widgets.get("execute_writes").strip().casefold() == "true"
 confirmation = dbutils.widgets.get("write_confirmation").strip()
-authorized = write_enabled and confirmation == f"WRITE {catalog}.{schema}"
+authorized = writes_are_authorized(write_enabled, confirmation)
 rows = None
 sources = None
+input_metrics = None
+source_counts = {}
 if input_path:
     input_path = input_path.replace("\\", "/")
     if not input_path.startswith(volume_root + "/") or ".." in input_path.split("/"):
         raise ValueError(f"input_path must be inside the configured project volume {volume_root}/")
     rows = spark.read.option("mode", "FAILFAST").json(input_path)
-    if rows.limit(1).count() == 0:
-        raise ValueError("Input JSONL contains no records")
 
     required_types = {
         "doc_id": "string", "source_name": "string", "source_path": "string",
@@ -68,6 +113,13 @@ if input_path:
     actual_types = {field.name.casefold(): field.dataType.simpleString().casefold() for field in rows.schema.fields}
     missing = sorted(set(required_types) - actual_types.keys())
     if missing:
+        print("Input file accessibility: PASS")
+        record_count = int(rows.count())
+        print(f"Total input records: {record_count} [{input_count_status(record_count)}]")
+        for metric_line in format_input_metrics(None)[1:-1]:
+            print(metric_line)
+        print(f"Input schema status: FAIL; missing fields: {missing}")
+        print("Validation status: FAIL")
         raise ValueError(f"JSONL input is missing required fields: {missing}")
     def type_ok(expected, actual):
         if expected == "int":
@@ -78,7 +130,25 @@ if input_path:
     incompatible = [f"{name}: expected {kind}, found {actual_types[name]}"
                     for name, kind in required_types.items() if not type_ok(kind, actual_types[name])]
     if incompatible:
+        print("Input file accessibility: PASS")
+        record_count = int(rows.count())
+        print(f"Total input records: {record_count} [{input_count_status(record_count)}]")
+        for metric_line in format_input_metrics(None)[1:-1]:
+            print(metric_line)
+        print("Input schema status: FAIL")
+        print(f"Incompatible fields: {incompatible}")
+        print("Validation status: FAIL")
         raise ValueError("JSONL input has incompatible field types: " + "; ".join(incompatible))
+
+    input_metrics = aggregate_input_metrics(rows)
+    print(f"Input file path: {input_path}")
+    print("Input file accessibility: PASS")
+    for metric_line in format_input_metrics(input_metrics):
+        print(metric_line)
+    print("Embedding dimension required: 384")
+    print("Embedding normalization tolerance: 0.01")
+    if input_metrics["total_records"] == 0:
+        raise ValueError("Input JSONL contains no records")
 
     required = ("doc_id", "chunk_id", "source_name", "source_path", "content_sha256", "category",
                 "page_count", "extracted_text", "chunk_index", "page_number", "chunk_text", "model_version",
@@ -115,14 +185,25 @@ if input_path:
     chunks = rows.select("chunk_id", "doc_id", "chunk_index", "page_number", "chunk_text", "category", "source_name")
     # Exported JSON decimal vectors infer as ARRAY<DOUBLE>; explicitly cast validated floats
     # to the target ARRAY<FLOAT> representation before building merge sources.
-    embeddings = rows.select("chunk_id", "model_version", "dimension", F.col("embedding").cast("array<float>"))
-    gold = chunks.groupBy("doc_id").agg(F.first("source_name").alias("source_name"), F.first("category").alias("category"), F.count("*").alias("chunk_count")).withColumn("quality_pass", F.col("chunk_count") > 0).withColumn("refreshed_at", F.current_timestamp())
+    embeddings = rows.select(
+        "chunk_id", "model_version", "dimension",
+        F.col("embedding").cast("array<float>").alias("embedding"),
+    )
+    gold = (chunks.groupBy("doc_id")
+            .agg(F.first("source_name").alias("source_name"),
+                 F.first("category").alias("category"),
+                 F.count("*").cast("bigint").alias("chunk_count"))
+            .withColumn("quality_pass", F.col("chunk_count") > 0)
+            .withColumn("refreshed_at", F.current_timestamp()))
     sources = {"ai_docs_bronze": bronze, "ai_docs_silver": silver, "ai_docs_chunks": chunks,
                "ai_docs_embeddings": embeddings, "ai_docs_gold": gold}
     for table, source in sources.items():
         key = MERGE_KEYS[table]
-        if source.groupBy(key).count().filter(F.col("count") > 1).limit(1).count():
-            raise ValueError(f"Source for {table} contains duplicate MERGE key {key}")
+        source_columns = [(field.name, field.dataType.simpleString()) for field in source.schema.fields]
+        validate_source_schema(table, source_columns, key)
+        duplicate_count = source.groupBy(key).count().filter(F.col("count") > 1).limit(1).count()
+        validate_source_merge_key_uniqueness(table, key, duplicate_count)
+    source_counts = {table: int(source.count()) for table, source in sources.items()}
 
 write_requested = write_enabled or bool(confirmation)
 planned = []
@@ -138,6 +219,34 @@ print(f"Execution mode: {'WRITE ENABLED' if authorized and input_path else 'INSP
 print("Planned actions:")
 for action in planned:
     print(f" - {action}")
+print("Final execution report:")
+print(f"Input file path: {input_path or 'UNKNOWN'}")
+print(f"Input file accessibility: {'PASS' if rows is not None else 'UNKNOWN'}")
+if input_metrics is None:
+    for metric_line in format_input_metrics(None):
+        print(metric_line)
+else:
+    print(f"Total input records: {input_metrics['total_records']} "
+          f"[{input_count_status(input_metrics['total_records'])}]")
+    print(f"Unique document count: {input_metrics['unique_documents']} [PASS]")
+    print(f"Unique chunk count: {input_metrics['unique_chunks']} [PASS]")
+    print(f"Validation status: {validation_status(input_metrics)}")
+for table in tables:
+    exists = table in existing
+    print(f"Target table {catalog}.{schema}.{table}: {table_status(exists)}")
+    print(f"  Target schema: {TABLE_COLUMNS[table]}")
+    print(f"  Merge key: {MERGE_KEYS[table]}")
+    if exists:
+        print("  Existing target row count: UNKNOWN")
+    else:
+        print("  Existing target row count: MISSING")
+    if table in source_counts:
+        print(f"  Source record count: {source_counts[table]} "
+              f"[{source_count_status(source_counts[table])}]")
+    else:
+        print("  Source record count: UNKNOWN [UNKNOWN]")
+print(f"Write execution status: {'NOT_EXECUTED' if not authorized else 'UNKNOWN'}")
+print(f"Cloud mutation status: {'NOT_EXECUTED' if not authorized else 'UNKNOWN'}")
 if not input_path:
     print("No JSONL input supplied; no CREATE or MERGE actions are possible")
 elif not authorized:
