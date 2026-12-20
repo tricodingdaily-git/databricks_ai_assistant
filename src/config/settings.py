@@ -18,6 +18,7 @@ class Settings:
     batch_size: int = int(os.getenv("EMBEDDING_BATCH_SIZE", "32"))
     chunk_size: int = int(os.getenv("CHUNK_SIZE", "1000"))
     chunk_overlap: int = int(os.getenv("CHUNK_OVERLAP", "150"))
+    source_namespace: str = os.getenv("SOURCE_NAMESPACE", "auto")
     top_k: int = int(os.getenv("TOP_K", "5"))
     llm_provider: str = os.getenv("LLM_PROVIDER", "openai")
     openai_api_key: str | None = os.getenv("OPENAI_API_KEY")

@@ -23,6 +23,11 @@ class FakeSpark:
         self.volume_columns = volume_columns
         self.volume_rows = volume_rows
         self.statements = []
+        self.conf = self
+        self.config = {}
+
+    def set(self, key, value):
+        self.config[key] = value
 
     def sql(self, statement):
         self.statements.append(statement)
@@ -114,6 +119,7 @@ def test_notebook_executes_inspection_only_without_mutating_sql():
     assert "No cloud mutations (inspection-only mode)" in output
     assert all(statement.startswith("SHOW ") for statement in namespace["spark"].statements)
     assert namespace["dbutils"].widgets.values["write_confirmation"] == ""
+    assert namespace["spark"].config["spark.sql.session.timeZone"] == "UTC"
 
 
 def test_notebook_write_authorization_requires_both_explicit_values():
@@ -137,3 +143,24 @@ def test_notebook_retains_embedding_alias_and_bigint_count():
     assert 'F.count("*").cast("bigint").alias("chunk_count")' in source
     assert "validate_source_schema(table, source_columns, key)" in source
     assert "validate_source_merge_key_uniqueness(table, key, duplicate_count)" in source
+
+
+@pytest.mark.parametrize("actual", ["void", "null"])
+def test_notebook_accepts_all_null_optional_category(actual):
+    tree = ast.parse(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+    helper = next(node for node in tree.body
+                  if isinstance(node, ast.FunctionDef) and node.name == "input_type_ok")
+    namespace = {}
+    exec(compile(ast.Module(body=[helper], type_ignores=[]), str(NOTEBOOK_PATH), "exec"), namespace)
+
+    assert namespace["input_type_ok"]("category", "string", actual)
+    assert not namespace["input_type_ok"]("source_name", "string", actual)
+
+
+def test_notebook_requires_complete_manifest_and_validates_targets_before_gold():
+    source = NOTEBOOK_PATH.read_text(encoding="utf-8")
+    assert "Versioned JSONL requires document_chunk_count completeness metadata" in source
+    assert "observed_chunks" in source and "expected_chunks" in source
+    assert "target detail tables have broken version/chunk references" in source
+    assert source.index("detail_tables =") < source.index('merge_source("ai_docs_gold"')
+    assert source.index("orphan_embeddings") < source.index('merge_source("ai_docs_gold"')

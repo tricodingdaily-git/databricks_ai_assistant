@@ -9,7 +9,7 @@ from pyspark.sql import DataFrame, functions as F
 
 
 REQUIRED_INPUT_FIELDS = (
-    "doc_id", "chunk_id", "source_name", "source_path", "content_sha256", "category",
+    "doc_id", "chunk_id", "source_name", "source_path", "content_sha256",
     "page_count", "extracted_text", "chunk_index", "page_number", "chunk_text",
     "model_version", "dimension", "embedding",
 )

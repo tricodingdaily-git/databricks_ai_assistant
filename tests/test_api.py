@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
@@ -51,3 +52,31 @@ def test_api_validates_request_and_catches_service_failure(tmp_path):
     client = TestClient(create_app(search_service=Broken(), documents=LocalDocumentStore(tmp_path / "docs.sqlite3")))
     assert client.post("/search", json={"query": ""}).status_code == 422
     assert client.post("/search", json={"query": "valid"}).status_code == 503
+
+
+def test_api_rebuilds_faiss_when_model_revision_changes(tmp_path, monkeypatch, sample_document, sample_chunks, embedder):
+    import api.main as api_main
+    from retrieval.faiss_store import FaissVectorStore
+
+    generated = tmp_path / "generated"
+    index_dir = generated / "faiss"
+    store = LocalDocumentStore(generated / "documents.sqlite3")
+    store.upsert(sample_document, sample_chunks)
+    embedder.model_version = "old-revision"
+    old_index = FaissVectorStore(sample_chunks, embedder.encode([chunk.text for chunk in sample_chunks]),
+                                 model_version=embedder.model_version)
+    old_index.save(index_dir)
+    old_generation = __import__("json").loads((index_dir / "active_index.json").read_text())["generation"]
+
+    embedder.model_version = "new-revision"
+    monkeypatch.setattr(api_main, "settings", SimpleNamespace(
+        vector_index_dir=index_dir, generated_dir=generated, embedding_cache=generated / "cache.sqlite3",
+        model_name="fake", batch_size=2, model_revision="pin"))
+    monkeypatch.setattr(api_main, "SentenceTransformerEmbedder", lambda *_args, **_kwargs: embedder)
+    monkeypatch.setattr(api_main, "EmbeddingCache", lambda _path: SimpleNamespace(
+        get_or_create=lambda chunks, model: model.encode([chunk.text for chunk in chunks])))
+
+    retriever = api_main.DefaultSearchService()._get()
+    assert retriever.store.model_version == "new-revision"
+    assert (index_dir / "generations" / old_generation / "chunks.faiss").is_file()
+    assert FaissVectorStore.load(index_dir).model_version == "new-revision"

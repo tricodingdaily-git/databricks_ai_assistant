@@ -4,18 +4,11 @@ A local-first, grounded PDF question-answering application. It extracts and chun
 
 ## Status
 
-- Phase 1 — architecture and workspace inspection: complete.
-- Phase 2 — Python 3.12.10 (64-bit), project-local runtime, `.venv`, and scaffold: complete.
-- Phase 3 — PDF validation, extraction, and chunking: complete.
-- Phase 4 — CPU Sentence Transformers, model commit tracking, and incremental SQLite cache: complete.
-- Phase 5 — Databricks SDK/Unity Catalog inspection, volume verification, upload, and Delta `MERGE` notebook: implemented; live workspace inspection is blocked because unified authentication is not configured in this environment.
-- Phase 6 — FAISS semantic, keyword, and hybrid retrieval: complete.
-- Phase 7 — grounded RAG with citations and no-result handling: complete.
-- Phase 8 — FastAPI endpoints: complete.
-- Phase 9 — Streamlit chat, search, references, and history: complete.
-- Phase 10 — documentation and test suite: complete; `25 passed`; real model smoke check produced one normalized 384-dimensional CPU vector.
-- Phase 11 — local Git initialized on `main`; GitHub remote is not configured because no repository URL was supplied. No push has been made.
-
+- Local ingestion, versioned identity, embeddings, FAISS retrieval, grounded RAG, FastAPI, and Streamlit are implemented.
+- The Phase 2 hybrid-identity and five-table data contract are documented in [the project roadmap](DATABRICKS_LAKEHOUSE_AI_PROJECT_ROADMAP.md). Local implementation and the full test suite are verified; the design review gate and any Databricks deployment remain pending.
+- Databricks inspection evidence in [the validation report](docs/end_to_end_validation.md) is historical (2026-12-01); current workspace state and permissions have not been refreshed. No upload or Delta write has been performed.
+- Current local validation (2026-12-19): `118 passed`; `pip check` reports no broken requirements. See the validation report for checks that could not run in this environment.
+- Branch: `main`; `origin` is configured. Current work is uncommitted, and nothing has been pushed.
 ## Quick start (Windows PowerShell)
 
 ```powershell
@@ -27,6 +20,10 @@ Copy-Item .env.example .env
 ```
 
 The first embedding run downloads the model from Hugging Face into the normal user model cache. It runs on CPU. Add private PDFs locally under `data/sample_documents/`; those documents and generated vectors are ignored by Git.
+
+Document IDs use a portable logical path, namespaced by the input directory name by default. If you ingest multiple roots with the same folder name, use a distinct stable `--namespace` for each root or configure `SOURCE_NAMESPACE`. Windows/POSIX separators and Unicode normalization are canonicalized; case-only path collisions and symbolic-link PDFs are rejected. `content_sha256` identifies PDF bytes, `version_id` identifies a document version, and chunk IDs include that version. Existing legacy SQLite rows are adopted only when their original PDF is present under the selected root and its bytes still match. JSONL export refuses any unmigrated absolute-path records.
+
+Each new JSONL row carries the expected chunk count for its document version. Validation rejects incomplete batches before export or notebook writes. FAISS indexes carry an embedding model/revision manifest and are kept as separate generations; searches reject a model mismatch, and previous generations remain available for rollback. Model revisions that cannot resolve to an immutable commit are rejected.
 
 Set `OPENAI_API_KEY` in `.env` only if you want LLM answer generation. Search and ingestion do not require an API key. Never commit `.env`.
 
@@ -64,6 +61,6 @@ docs/                architecture and operations notes
 
 Run `.\.venv\Scripts\python.exe -m pytest -q`. Unit tests use synthetic PDFs and fake embedders/providers; they do not require Databricks credentials or download the real model. A real-model smoke check can be run with `.\.venv\Scripts\python.exe scripts\smoke_embedding.py` once the model is available.
 
-Last local validation: Python 3.12.10, 64-bit; `25 passed`; Sentence Transformers smoke check resolved model commit `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, vector shape `(1, 384)`, norm `1.000000`. Databricks read-only validation could not start because the Databricks SDK found no configured unified authentication. No catalog/schema/table/volume changes were attempted. See [the end-to-end validation report](docs/end_to_end_validation.md) for the current local/cloud status.
+Latest recorded real-model smoke check (2026-11-30): Sentence Transformers resolved model commit `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, vector shape `(1, 384)`, norm `1.000000`. The current Databricks CLI could not be run in this environment; current authentication and workspace state are therefore unverified. No catalog/schema/table/volume changes were attempted. See [the end-to-end validation report](docs/end_to_end_validation.md) for dates and limits.
 
 Phase test files: ingestion/chunking (`tests/test_ingestion_processing.py`), embedding (`tests/test_embedding.py`), Databricks guards (`tests/test_databricks.py`, mocked), retrieval (`tests/test_retrieval.py`), grounding (`tests/test_rag.py`), and API (`tests/test_api.py`). The full suite is the final regression check.

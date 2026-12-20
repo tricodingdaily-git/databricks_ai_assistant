@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from config.settings import settings
-from embedding.local import EmbeddingCache, SentenceTransformerEmbedder
+from embedding.local import EMBEDDING_DIMENSION, EmbeddingCache, SentenceTransformerEmbedder
 from rag.service import OpenAIAnswerGenerator, RAGService
 from retrieval.catalog import LocalDocumentStore
 from retrieval.faiss_store import FaissVectorStore, SearchResult
@@ -41,11 +41,21 @@ class DefaultSearchService:
 
     def _get(self):
         if self._retriever is None:
-            index_file = settings.vector_index_dir / "chunks.faiss"
-            if not index_file.exists():
+            index_present = ((settings.vector_index_dir / "active_index.json").exists()
+                             or (settings.vector_index_dir / "chunks.faiss").exists())
+            current_chunks = LocalDocumentStore(
+                settings.generated_dir / "documents.sqlite3").all_chunks()
+            if not current_chunks:
                 return None
             embedder = SentenceTransformerEmbedder(settings.model_name, settings.batch_size, settings.model_revision)
-            store = FaissVectorStore.load(settings.vector_index_dir)
+            store = (FaissVectorStore.load(settings.vector_index_dir) if index_present
+                     else FaissVectorStore(dimension=EMBEDDING_DIMENSION))
+            if (not index_present
+                    or store.model_version != embedder.model_version
+                    or {chunk.chunk_id for chunk in store.chunks} != {chunk.chunk_id for chunk in current_chunks}):
+                vectors = EmbeddingCache(settings.embedding_cache).get_or_create(current_chunks, embedder)
+                store.rebuild(current_chunks, vectors, model_version=embedder.model_version)
+                store.save(settings.vector_index_dir)
             self._retriever = HybridRetriever(store, embedder)
         return self._retriever
 
@@ -89,7 +99,9 @@ def create_app(*, search_service: SearchService | None = None, chat_service: Cha
 
     @app.get("/health")
     def health() -> dict:
-        return {"status": "ok", "index_available": (settings.vector_index_dir / "chunks.faiss").exists()}
+        return {"status": "ok", "index_available": (
+            (settings.vector_index_dir / "active_index.json").exists()
+            or (settings.vector_index_dir / "chunks.faiss").exists())}
 
     @app.post("/search")
     def search(request: SearchRequest) -> dict:

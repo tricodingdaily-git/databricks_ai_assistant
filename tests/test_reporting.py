@@ -1,5 +1,6 @@
 from databricks.reporting import (
     FAILURE_METRICS,
+    REQUIRED_INPUT_FIELDS,
     aggregate_input_metrics,
     failure_status,
     format_input_metrics,
@@ -108,3 +109,7 @@ def test_notebook_aggregation_uses_spark_count_and_distinct_aggregations():
         "duplicate_chunk_id_count",
         "document_metadata_inconsistency_count",
     }
+
+
+def test_optional_category_is_not_a_required_input_field():
+    assert "category" not in REQUIRED_INPUT_FIELDS

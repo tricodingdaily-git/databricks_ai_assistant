@@ -7,6 +7,7 @@ from pathlib import Path
 from databricks.sdk.service.sql import ExecuteStatementRequestOnWaitTimeout
 
 from databricks.validation import (
+    MERGE_KEYS,
     TABLE_COLUMNS,
     require_write_authorization,
     validate_existing_table_schema,
@@ -149,6 +150,46 @@ class DatabricksClient:
                 "tables": sorted(existing), "project_tables": {name: name in existing for name in TABLE_NAMES},
                 "descriptions": descriptions, "volumes": volume_names}
 
+    def preflight_tables(self) -> dict[str, object]:
+        """Read-only target readiness report; uses only SHOW, DESCRIBE and SELECT."""
+        inventory = self.execute(f"SHOW TABLES IN {self.qualified_schema}")
+        existing = {str(row[1]) for row in inventory.rows if len(row) > 1}
+        report: dict[str, object] = {"status": "READY", "tables": {}}
+        for name in TABLE_NAMES:
+            qualified = f"{self.qualified_schema}.{self._ident(name)}"
+            item = {"table_name": name, "exists": name in existing, "schema_status": "UNKNOWN",
+                    "missing_columns": [], "unexpected_columns": [], "key_columns": [MERGE_KEYS[name]],
+                    "null_key_count": None, "duplicate_key_count": None, "relationships": [],
+                    "status": "UNKNOWN", "failures": []}
+            if name not in existing:
+                item.update(status="NOT_READY", schema_status="MISSING")
+                item["failures"].append("table missing")
+                report["tables"][name] = item
+                continue
+            try:
+                desc = self.execute(f"DESCRIBE TABLE {qualified}")
+                observed = {str(row[0]).casefold(): str(row[1]) for row in desc.rows
+                            if len(row) > 1 and str(row[0]).strip() and not str(row[0]).startswith("#")}
+                expected = TABLE_COLUMNS[name]
+                item["missing_columns"] = sorted(set(expected) - set(observed))
+                item["unexpected_columns"] = sorted(set(observed) - set(expected))
+                validate_existing_table_schema(name, [(k, v) for k, v in observed.items()])
+                item["schema_status"] = "PASS"
+                key = self._ident(MERGE_KEYS[name])
+                counts = self.execute(f"SELECT COUNT_IF({key} IS NULL), COUNT(*) - COUNT(DISTINCT {key}) FROM {qualified}")
+                nulls, duplicates = map(int, counts.rows[0])
+                item.update(null_key_count=nulls, duplicate_key_count=duplicates)
+                if nulls or duplicates:
+                    item["failures"].append("null or duplicate merge keys")
+                item["status"] = "READY" if not item["failures"] else "NOT_READY"
+            except Exception as exc:
+                item["failures"].append(type(exc).__name__)
+                item["status"] = "BLOCKED" if isinstance(exc, PermissionError) else "UNKNOWN"
+            report["tables"][name] = item
+        if any(value["status"] != "READY" for value in report["tables"].values()):
+            report["status"] = "NOT_READY"
+        return report
+
     def create_missing_tables(self, *, input_path: str | Path | None = None,
                               write_enabled: bool = False, confirmation: str = "") -> list[str]:
         """Create absent target tables only after explicit, confirmed write authorization."""
@@ -209,5 +250,5 @@ class DatabricksClient:
         print(f"Write target: {self.config.databricks_catalog}.{self.config.databricks_schema}.{self.config.databricks_volume}")
         print(f"Planned action: upload validated JSONL to {target}")
         with open(local_path, "rb") as stream:
-            self.workspace.files.upload(file_path=target, contents=stream.read(), overwrite=False)
+            self.workspace.files.upload(file_path=target, contents=stream, overwrite=False)
         return target

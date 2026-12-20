@@ -1,4 +1,5 @@
 import json
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -193,7 +194,7 @@ def test_identifier_validation_blocks_sql_injection():
 
 def valid_record():
     return {"doc_id": "doc-1", "source_name": "sample.pdf", "source_path": "sample.pdf",
-            "content_sha256": "abc", "category": "test", "page_count": 1,
+            "content_sha256": "a" * 64, "category": "test", "page_count": 1,
             "extracted_text": "text", "chunk_id": "chunk-1", "chunk_index": 0,
             "page_number": 1, "chunk_text": "text", "model_version": "model",
             "dimension": 384, "embedding": [1.0] + [0.0] * 383}
@@ -208,7 +209,81 @@ def test_jsonl_accepts_multiple_chunks_for_same_consistent_document(tmp_path):
     second = valid_record() | {"chunk_id": "chunk-2", "chunk_index": 1}
     path = tmp_path / "input.jsonl"
     write_jsonl(path, [first, second])
+    validated = validate_jsonl(path)
+    assert len(validated) == 2
+    assert len({row["version_id"] for row in validated}) == 1
+    assert len({row["embedding_id"] for row in validated}) == 2
+
+
+def test_hybrid_jsonl_identity_and_legacy_compatibility(tmp_path):
+    legacy = valid_record()
+    path = tmp_path / "input.jsonl"
+    write_jsonl(path, [legacy])
+    old = validate_jsonl(path)[0]
+    assert old["version_id"] == hashlib.sha256(f"doc-1:{legacy['content_sha256']}".encode()).hexdigest()
+
+    current = valid_record() | {"source_path": "folder/sample.pdf"}
+    current["doc_id"] = hashlib.sha256(current["source_path"].encode()).hexdigest()
+    current["version_id"] = hashlib.sha256(f"{current['doc_id']}:{current['content_sha256']}".encode()).hexdigest()
+    current["document_chunk_count"] = 1
+    current["chunk_id"] = hashlib.sha256(
+        f"{current['doc_id']}:{current['version_id']}:{current['page_number']}:{current['chunk_index']}:{current['chunk_text']}".encode()
+    ).hexdigest()
+    current["embedding_id"] = hashlib.sha256(f"{current['chunk_id']}:{current['model_version']}".encode()).hexdigest()
+    write_jsonl(path, [current])
+    assert validate_jsonl(path)[0]["version_id"] == current["version_id"]
+
+
+def test_jsonl_allows_nullable_category(tmp_path):
+    record = valid_record() | {"category": None}
+    path = tmp_path / "nullable-category.jsonl"
+    write_jsonl(path, [record])
+    assert validate_jsonl(path)[0]["category"] is None
+
+
+def test_versioned_jsonl_manifest_detects_truncated_chunk_batch(tmp_path):
+    base = valid_record() | {"source_path": "namespace/document.pdf", "document_chunk_count": 2}
+    base["doc_id"] = hashlib.sha256(base["source_path"].encode()).hexdigest()
+    base["version_id"] = hashlib.sha256(f"{base['doc_id']}:{base['content_sha256']}".encode()).hexdigest()
+    records = []
+    for index, chunk_text in enumerate(("first chunk", "second chunk")):
+        record = base | {"chunk_index": index, "chunk_text": chunk_text}
+        record["chunk_id"] = hashlib.sha256(
+            f"{record['doc_id']}:{record['version_id']}:{record['page_number']}:{index}:{chunk_text}".encode()
+        ).hexdigest()
+        record["embedding_id"] = hashlib.sha256(
+            f"{record['chunk_id']}:{record['model_version']}".encode()).hexdigest()
+        records.append(record)
+    path = tmp_path / "complete.jsonl"
+    write_jsonl(path, records)
     assert len(validate_jsonl(path)) == 2
+    write_jsonl(path, records[:1])
+    with pytest.raises(InputValidationError, match="incomplete.*expected 2 chunks, found 1"):
+        validate_jsonl(path)
+
+
+@pytest.mark.parametrize("source_path", ["Namespace/document.pdf", "namespace\\document.pdf"])
+def test_versioned_jsonl_rejects_noncanonical_path_spellings(tmp_path, source_path):
+    record = valid_record() | {"source_path": "namespace/document.pdf", "document_chunk_count": 1}
+    record["doc_id"] = hashlib.sha256(record["source_path"].encode()).hexdigest()
+    record["version_id"] = hashlib.sha256(f"{record['doc_id']}:{record['content_sha256']}".encode()).hexdigest()
+    record["chunk_id"] = hashlib.sha256(
+        f"{record['doc_id']}:{record['version_id']}:{record['page_number']}:{record['chunk_index']}:{record['chunk_text']}".encode()
+    ).hexdigest()
+    record["embedding_id"] = hashlib.sha256(f"{record['chunk_id']}:{record['model_version']}".encode()).hexdigest()
+    record["source_path"] = source_path
+    path = tmp_path / "noncanonical.jsonl"
+    write_jsonl(path, [record])
+    with pytest.raises(InputValidationError, match="canonical logical path"):
+        validate_jsonl(path)
+
+
+def test_five_table_keys_preserve_document_and_model_versions():
+    assert MERGE_KEYS == {
+        "ai_docs_bronze": "version_id", "ai_docs_silver": "version_id",
+        "ai_docs_chunks": "chunk_id", "ai_docs_embeddings": "embedding_id",
+        "ai_docs_gold": "doc_id",
+    }
 
 
 @pytest.mark.parametrize("change,match", [
