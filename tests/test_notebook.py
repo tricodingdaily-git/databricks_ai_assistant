@@ -32,7 +32,7 @@ class FakeSpark:
     def sql(self, statement):
         self.statements.append(statement)
         if statement == "SHOW CATALOGS":
-            return FakeResult(rows=(("workspace",),))
+            return FakeResult(rows=(("tricodingdaily",),))
         if statement.startswith("SHOW SCHEMAS"):
             return FakeResult(rows=(("lakehouse_ai",),))
         if statement.startswith("SHOW VOLUMES"):
@@ -90,7 +90,7 @@ def test_notebook_volume_column_lookup_is_case_insensitive():
 
 @pytest.mark.parametrize("rows", [(("lakehouse_ai", "another_volume"),), ()])
 def test_notebook_reports_missing_volume(rows):
-    with pytest.raises(ValueError, match="Configured project volume workspace.lakehouse_ai.landing does not exist"):
+    with pytest.raises(ValueError, match="Configured project volume tricodingdaily.lakehouse_ai.landing does not exist"):
         execute_notebook(volume_rows=rows)
 
 
@@ -102,7 +102,7 @@ def test_notebook_reports_unexpected_show_volumes_schema():
 def test_notebook_preserves_supported_legacy_volume_result_shape():
     namespace, _ = execute_notebook(
         volume_columns=("catalog_name", "schema_name", "name", "comment"),
-        volume_rows=(("workspace", "lakehouse_ai", "landing", ""),),
+        volume_rows=(("tricodingdaily", "lakehouse_ai", "landing", ""),),
     )
 
     assert namespace["volume_names"] == {"landing"}
@@ -115,8 +115,8 @@ def test_notebook_executes_inspection_only_without_mutating_sql():
 
     assert namespace["authorized"] is False
     assert (namespace["catalog"], namespace["schema"], namespace["volume"]) == (
-        "workspace", "lakehouse_ai", "landing")
-    assert namespace["volume_root"] == "/Volumes/workspace/lakehouse_ai/landing"
+        "tricodingdaily", "lakehouse_ai", "landing")
+    assert namespace["volume_root"] == "/Volumes/tricodingdaily/lakehouse_ai/landing"
     assert namespace["write_requested"] is False
     assert "Execution mode: INSPECTION ONLY" in output
     assert "No cloud mutations (inspection-only mode)" in output
@@ -129,14 +129,14 @@ def test_notebook_write_authorization_requires_both_explicit_values():
     tree = ast.parse(NOTEBOOK_PATH.read_text(encoding="utf-8"))
     helper = next(node for node in tree.body
                   if isinstance(node, ast.FunctionDef) and node.name == "writes_are_authorized")
-    namespace = {"catalog": "workspace", "schema": "lakehouse_ai"}
+    namespace = {"catalog": "tricodingdaily", "schema": "lakehouse_ai"}
     exec(compile(ast.Module(body=[helper], type_ignores=[]), str(NOTEBOOK_PATH), "exec"), namespace)
 
     authorize = namespace["writes_are_authorized"]
     assert not authorize(False, "")
-    assert not authorize(False, "WRITE workspace.lakehouse_ai")
+    assert not authorize(False, "WRITE tricodingdaily.lakehouse_ai")
     assert not authorize(True, "")
-    assert authorize(True, "WRITE workspace.lakehouse_ai")
+    assert authorize(True, "WRITE tricodingdaily.lakehouse_ai")
 
 
 def test_notebook_retains_embedding_alias_and_bigint_count():

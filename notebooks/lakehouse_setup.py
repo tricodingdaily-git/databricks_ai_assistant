@@ -97,7 +97,7 @@ dbutils = _resolve_dbutils(spark)
 
 spark.conf.set("spark.sql.session.timeZone", "UTC")
 
-dbutils.widgets.text("catalog", "workspace", "Target catalog")
+dbutils.widgets.text("catalog", "tricodingdaily", "Target catalog")
 dbutils.widgets.text("schema", "lakehouse_ai", "Target schema")
 dbutils.widgets.text("volume", "landing", "Target volume")
 catalog = dbutils.widgets.get("catalog").strip()

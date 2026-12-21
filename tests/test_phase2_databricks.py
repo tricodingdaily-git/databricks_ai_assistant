@@ -197,7 +197,7 @@ class FakeSpark:
     def sql(self, statement):
         self.statements.append(statement)
         if statement == "SHOW CATALOGS":
-            return FakeResult(rows=(("workspace",),))
+            return FakeResult(rows=(("tricodingdaily",),))
         if statement.startswith("SHOW SCHEMAS"):
             return FakeResult(rows=(("lakehouse_ai",),))
         if statement.startswith("SHOW VOLUMES"):
@@ -248,7 +248,7 @@ def execute_notebook(monkeypatch, widget_values):
 def test_notebook_inspection_executes_exporter_shaped_input(monkeypatch):
     """Regression for P0-1: optional exporter fields must not crash validation."""
     namespace, output = execute_notebook(monkeypatch, {
-        "input_path": "/Volumes/workspace/lakehouse_ai/landing/ingest.jsonl",
+        "input_path": "/Volumes/tricodingdaily/lakehouse_ai/landing/ingest.jsonl",
         "execute_writes": "false", "write_confirmation": "",
     })
     assert namespace["authorized"] is False
@@ -263,7 +263,7 @@ def test_notebook_inspection_executes_exporter_shaped_input(monkeypatch):
 def test_notebook_rejects_glob_input_path(monkeypatch):
     with pytest.raises(ValueError, match="single .jsonl file"):
         execute_notebook(monkeypatch, {
-            "input_path": "/Volumes/workspace/lakehouse_ai/landing/*.jsonl",
+            "input_path": "/Volumes/tricodingdaily/lakehouse_ai/landing/*.jsonl",
             "execute_writes": "false", "write_confirmation": "",
         })
 
