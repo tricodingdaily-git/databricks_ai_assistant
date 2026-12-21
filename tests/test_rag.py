@@ -23,7 +23,7 @@ def test_rag_uses_retrieved_context_and_returns_citations():
     reference = SearchResult("c1", "d1", "Records are stored in Delta Lake.", "lake.pdf", "/lake.pdf", "data", 0, 2, 0.91)
     generator = FakeGenerator()
     response = RAGService(FakeRetriever([reference]), generator).answer("Where are records stored?")
-    assert "[1] Source: lake.pdf, page 2" in generator.context
+    assert '[1] <excerpt id="1" source="lake.pdf" page="2">' in generator.context
     assert "Delta Lake" in response.answer
     assert response.references == [reference]
 

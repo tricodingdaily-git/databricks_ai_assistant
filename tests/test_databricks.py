@@ -6,8 +6,8 @@ import pytest
 from databricks.sdk.service.sql import ExecuteStatementRequestOnWaitTimeout
 
 from config.settings import Settings
-from databricks.client import DatabricksClient, DatabricksConfigurationError
-from databricks.validation import (
+from lakehouse_databricks.client import DatabricksClient, DatabricksConfigurationError
+from lakehouse_databricks.validation import (
     InputValidationError,
     MERGE_KEYS,
     TABLE_COLUMNS,
@@ -352,7 +352,7 @@ def test_existing_target_table_rejects_missing_column():
     ("array<bigint>", False),
 ])
 def test_embedding_target_array_type_compatibility(actual, compatible):
-    from databricks.validation import compatible_type
+    from lakehouse_databricks.validation import compatible_type
 
     assert compatible_type("array<float>", actual) is compatible
 

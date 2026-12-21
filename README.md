@@ -29,6 +29,8 @@ Set `OPENAI_API_KEY` in `.env` only if you want LLM answer generation. Search an
 
 ## API
 
+Protected endpoints require an `X-API-Key` header matching `API_KEY` in `.env` (or `Authorization: Bearer <key>`); without a configured key they fail closed with 503. `GET /health` is public. `/documents` returns summaries only, never extracted page text. Chat/search are rate-limited and `top_k` is capped at 10.
+
 - `GET /health`
 - `POST /search` with `{"query":"...", "top_k":5, "category":"optional"}`
 - `POST /chat` with `{"question":"...", "top_k":5, "category":"optional"}`

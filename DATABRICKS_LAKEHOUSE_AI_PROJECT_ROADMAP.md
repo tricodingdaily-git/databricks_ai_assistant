@@ -1,8 +1,8 @@
 # Databricks Lakehouse AI Knowledge Assistant
 ## End-to-end project roadmap and Codex driving prompt
 
-**Project repository:** `tricodingdaily-git/databricks_ai_assistant`  
-**Local project path:** `C:\freelance_project\ai_agent`  
+**Project repository:** `tricodingdaily-git/databricks_ai_assistant`
+**Local project path:** `C:\freelance_project\ai_agent`
 **Primary objective:** Build a reliable, explainable, portfolio-quality Lakehouse AI Knowledge Assistant using Databricks, Spark, Delta Lake, embeddings, retrieval, citations, an API, and a user interface.
 
 **Execution rule:** Complete the phases in order. Work on only one phase at a time. Do not skip gates, assume success, fabricate results, or perform cloud writes without explicit approval.

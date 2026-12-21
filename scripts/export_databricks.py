@@ -9,7 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from config.settings import settings
-from databricks.client import DatabricksClient
+from lakehouse_databricks.client import DatabricksClient
 from embedding.local import EmbeddingCache, SentenceTransformerEmbedder
 from ingestion.pdf import normalize_source_path
 from retrieval.catalog import LocalDocumentStore

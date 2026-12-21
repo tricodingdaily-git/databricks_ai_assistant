@@ -147,14 +147,12 @@ def test_notebook_retains_embedding_alias_and_bigint_count():
 
 @pytest.mark.parametrize("actual", ["void", "null"])
 def test_notebook_accepts_all_null_optional_category(actual):
-    tree = ast.parse(NOTEBOOK_PATH.read_text(encoding="utf-8"))
-    helper = next(node for node in tree.body
-                  if isinstance(node, ast.FunctionDef) and node.name == "input_type_ok")
-    namespace = {}
-    exec(compile(ast.Module(body=[helper], type_ignores=[]), str(NOTEBOOK_PATH), "exec"), namespace)
+    from lakehouse_databricks.validation import input_type_ok
 
-    assert namespace["input_type_ok"]("category", "string", actual)
-    assert not namespace["input_type_ok"]("source_name", "string", actual)
+    assert input_type_ok("category", "string", actual)
+    assert not input_type_ok("source_name", "string", actual)
+    # The notebook must use the shared validator, not a local copy.
+    assert "validate_input_schema(actual_types)" in NOTEBOOK_PATH.read_text(encoding="utf-8")
 
 
 def test_notebook_requires_complete_manifest_and_validates_targets_before_gold():
