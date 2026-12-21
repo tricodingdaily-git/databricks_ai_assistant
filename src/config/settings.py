@@ -36,7 +36,12 @@ class Settings:
         origin.strip() for origin in os.getenv("API_CORS_ORIGINS", "").split(",") if origin.strip())
     api_rate_limit_per_minute: int = int(os.getenv("API_RATE_LIMIT_PER_MINUTE", "60"))
     chat_rate_limit_per_minute: int = int(os.getenv("CHAT_RATE_LIMIT_PER_MINUTE", "20"))
-    rag_min_semantic_score: float = float(os.getenv("RAG_MIN_SEMANTIC_SCORE", "0.25"))
+    # Embedder-specific gate (see rag.service.min_semantic_score_for_model):
+    # BGE cosine scores run ~0.25 higher than MiniLM, so default by model
+    # unless RAG_MIN_SEMANTIC_SCORE explicitly overrides.
+    rag_min_semantic_score: float = float(os.getenv(
+        "RAG_MIN_SEMANTIC_SCORE",
+        "0.50" if "bge" in os.getenv("EMBEDDING_MODEL", "").casefold() else "0.25"))
     rag_min_lexical_score: float = float(os.getenv("RAG_MIN_LEXICAL_SCORE", "0.34"))
     rag_max_context_chars: int = int(os.getenv("RAG_MAX_CONTEXT_CHARS", "12000"))
     llm_max_tokens: int = int(os.getenv("LLM_MAX_TOKENS", "512"))

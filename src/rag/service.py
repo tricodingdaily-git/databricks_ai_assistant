@@ -10,13 +10,25 @@ from retrieval.hybrid import HybridRetriever
 NO_EVIDENCE = "I couldn't find relevant information in the indexed documents to answer that."
 UNGROUNDED_ANSWER = "The answer could not be grounded in the retrieved document excerpts."
 
-# Defaults are calibrated for normalized MiniLM cosine scores, where clearly
-# relevant chunks usually score well above 0.25 and unrelated chunks below
-# it. They are configurable (RAG_MIN_SEMANTIC_SCORE / RAG_MIN_LEXICAL_SCORE)
-# and must be re-tuned on a labelled query set with the real embedder;
-# fake-embedder tests only prove the gating mechanics.
-DEFAULT_MIN_SEMANTIC_SCORE = 0.25
+# Semantic thresholds are embedder-specific: cosine score distributions
+# differ sharply between models. Calibrated 21 Dec 2026 on a labelled
+# synthetic set (10 chunks, 8 queries) against the Databricks hosted
+# databricks-bge-large-en endpoint: relevant/paraphrase top scores were
+# 0.57-0.78 while unrelated queries topped at 0.39-0.41, so the MiniLM
+# default of 0.25 would pass everything on BGE. Adversarial/near-miss
+# queries scored up to 0.58 semantically; those are contained by the
+# lexical gate, excerpt sanitisation and citation grounding, not by the
+# semantic threshold alone. Re-tune on a larger labelled set per client.
+DEFAULT_MIN_SEMANTIC_SCORE = 0.25  # all-MiniLM-L6-v2 (local default)
+BGE_MIN_SEMANTIC_SCORE = 0.50  # databricks-bge-large-en (1024-dim)
 DEFAULT_MIN_LEXICAL_SCORE = 0.34
+
+
+def min_semantic_score_for_model(model_name: str) -> float:
+    """Recommended relevance gate for an embedding model name."""
+    if "bge" in model_name.casefold():
+        return BGE_MIN_SEMANTIC_SCORE
+    return DEFAULT_MIN_SEMANTIC_SCORE
 DEFAULT_MAX_CONTEXT_CHARS = 12000
 
 _STOPWORDS = {
