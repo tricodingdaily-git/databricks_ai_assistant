@@ -152,10 +152,33 @@ class ExtractiveAnswerGenerator:
 
 class DemoService:
     def __init__(self, rag: RAGService, retriever: NumpyRetriever,
-                 documents: list[dict]) -> None:
+                 documents: list[dict], *, chunks=None, vectors=None,
+                 embedder=None) -> None:
         self._rag = rag
         self._retriever = retriever
         self._documents = documents
+        self._chunks = list(chunks) if chunks is not None else list(retriever.chunks)
+        self._vectors = (np.asarray(vectors, dtype=np.float32)
+                         if vectors is not None else retriever.vectors)
+        self._embedder = embedder if embedder is not None else retriever.embedder
+
+    def with_upload(self, uploaded, *, include_synthetic: bool = True) -> DemoService:
+        """New session-scoped service; the shared synthetic service is untouched."""
+        chunks = (list(self._chunks) if include_synthetic else []) + list(uploaded.chunks)
+        vectors = (np.vstack([self._vectors, uploaded.vectors])
+                   if include_synthetic else np.asarray(uploaded.vectors, dtype=np.float32))
+        documents = ([dict(doc) for doc in self._documents]
+                     if include_synthetic else []) + [dict(uploaded.metadata)]
+        retriever = NumpyRetriever(chunks, vectors, self._embedder)
+        rag = RAGService(retriever, ExtractiveAnswerGenerator(),
+                         min_semantic_score=0.25, min_lexical_score=0.34)
+        return DemoService(rag, retriever, documents, chunks=chunks,
+                           vectors=vectors, embedder=self._embedder)
+
+    def process_upload(self, data: bytes, filename: str | None):
+        from demo.upload import process_upload
+
+        return process_upload(data, filename, self._embedder)
 
     def answer(self, question: str, *, top_k: int = 3,
                category: str | None = None) -> ChatResponse:
@@ -201,4 +224,5 @@ def build_demo_service(embedder=None, *, workdir: str | Path | None = None) -> D
     retriever = NumpyRetriever(chunks, vectors, embedder)
     rag = RAGService(retriever, ExtractiveAnswerGenerator(),
                      min_semantic_score=0.25, min_lexical_score=0.34)
-    return DemoService(rag, retriever, documents)
+    return DemoService(rag, retriever, documents, chunks=chunks,
+                       vectors=vectors, embedder=embedder)

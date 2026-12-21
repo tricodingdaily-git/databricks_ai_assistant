@@ -1,8 +1,8 @@
 """Streamlit Community Cloud entrypoint for the public synthetic demo.
 
 Deploy this file (demo/app.py) so Community Cloud picks up
-demo/requirements.txt beside it. Synthetic documents only, extractive
-cited answers, no LLM key, no uploads. See docs/streamlit_demo.md.
+demo/requirements.txt beside it. Synthetic documents plus one capped session-only upload,
+extractive cited answers, no LLM key. See docs/streamlit_demo.md.
 """
 
 import importlib.util
