@@ -5,9 +5,10 @@
 - In-process mode (``LAKEHOUSE_DEMO_MODE=inprocess``): embeds the service
   layer in the Streamlit process; needs ``requirements-demo.txt``.
 - Public demo mode (``LAKEHOUSE_DEMO_MODE=public``, entrypoint
-  ``demo/streamlit_app.py``): preloaded synthetic PDFs only, extractive
-  cited answers, no LLM key, no uploads, per-session question cap. This
-  is the Streamlit Community Cloud shape; see docs/streamlit_demo.md.
+  ``demo/app.py``): preloaded synthetic PDFs plus one capped,
+  session-only visitor PDF upload, extractive cited answers, no LLM
+  key, per-session caps. Streamlit Community Cloud shape; see
+  docs/streamlit_demo.md.
 """
 
 from __future__ import annotations
@@ -27,11 +28,12 @@ if _SRC.is_dir() and str(_SRC) not in sys.path:
 import requests
 
 PUBLIC_DEMO_BANNER = (
-    "Public demo with synthetic documents only — Acme Widgets is fictional "
-    "and every policy shown is invented. Uploads are disabled; never enter "
-    "private or client information. Answers quote the synthetic PDFs with "
-    "citations; no LLM key is used."
+    "Public demo — Acme Widgets is fictional and every synthetic policy "
+    "shown is invented. You may try one capped PDF upload (session-only, "
+    "not stored or shared); never upload private, client or confidential "
+    "documents. Answers quote the PDFs with citations; no LLM key is used."
 )
+DEMO_MAX_UPLOADS_PER_SESSION = 5
 DEMO_MAX_QUESTIONS_PER_SESSION = 20
 DEMO_MAX_QUESTION_CHARS = 500
 DEMO_CONTACT_URL_DEFAULT = "https://github.com/tricodingdaily-git/databricks_ai_assistant"
@@ -153,7 +155,7 @@ class InProcessBackend:
 class PublicDemoBackend:
     """Synthetic-only demo backend; extractive answers, no LLM key."""
 
-    label = "Public synthetic demo (no uploads, no LLM key)"
+    label = "Public demo (synthetic + capped session upload, no LLM key)"
 
     def __init__(self, service=None) -> None:
         if service is None:
@@ -181,6 +183,19 @@ class PublicDemoBackend:
 
     def documents(self) -> list[dict]:
         return self.service.documents()
+
+    def upload(self, data: bytes, filename: str | None):
+        """Process one visitor PDF; returns (combined, uploaded-only) backends.
+
+        Raises demo.upload.DemoUploadError with a visitor-safe message.
+        The shared cached synthetic service is never mutated.
+        """
+        uploaded = self.service.process_upload(data, filename)
+        combined = PublicDemoBackend(
+            service=self.service.with_upload(uploaded, include_synthetic=True))
+        uploaded_only = PublicDemoBackend(
+            service=self.service.with_upload(uploaded, include_synthetic=False))
+        return combined, uploaded_only, uploaded.metadata
 
 
 def make_backend():
@@ -213,14 +228,78 @@ def main() -> None:
     elif mode == "inprocess":
         st.warning(EPHEMERAL_WARNING)
 
+    for key, default in (("history", []), ("messages", []),
+                         ("demo_timestamps", []), ("upload_timestamps", []),
+                         ("uploaded_backends", None), ("uploaded_meta", None),
+                         ("uploaded_key", None), ("uploader_nonce", 0)):
+        if key not in st.session_state:
+            st.session_state[key] = default
+
+    synthetic_backend = backend
     with st.sidebar:
         st.subheader("Search settings")
         top_k = st.slider("References to retrieve", 1, 5 if mode == "public" else 10,
                           3 if mode == "public" else 5)
         if mode == "public":
-            choice = st.selectbox("Category filter",
-                                  ["All categories", "HR", "IT", "Finance"])
-            category = None if choice == "All categories" else choice
+            from demo.upload import UPLOAD_WARNING, DemoUploadError
+
+            st.warning(UPLOAD_WARNING)
+            uploaded_file = st.file_uploader(
+                "Upload one PDF to try (max 5 MB, 20 pages)",
+                type=["pdf"], accept_multiple_files=False,
+                key=f"demo-upload-{st.session_state.uploader_nonce}")
+            if uploaded_file is not None:
+                data = uploaded_file.getvalue()
+                import hashlib
+
+                file_key = hashlib.sha256(data).hexdigest()
+                if file_key != st.session_state.uploaded_key:
+                    if not demo_request_allowed(
+                            st.session_state.upload_timestamps,
+                            limit=DEMO_MAX_UPLOADS_PER_SESSION):
+                        st.error("Upload limit reached for this session "
+                                 "(5 uploads/hour).")
+                    else:
+                        st.session_state.upload_timestamps.append(time.time())
+                        try:
+                            combined, uploaded_only, meta = synthetic_backend.upload(
+                                data, uploaded_file.name)
+                            st.session_state.uploaded_backends = (combined, uploaded_only)
+                            st.session_state.uploaded_meta = meta
+                            st.session_state.uploaded_key = file_key
+                            st.success(f"Indexed {meta['source_name']} "
+                                       f"({meta['page_count']} pages, "
+                                       f"{meta['chunk_count']} chunks) for this session.")
+                        except DemoUploadError as exc:
+                            st.session_state.uploaded_key = file_key
+                            st.error(str(exc))
+            if st.session_state.uploaded_backends is not None:
+                meta = st.session_state.uploaded_meta
+                st.caption(f"Your upload: {meta['source_name']} · "
+                           f"{meta['page_count']} pages · session-only")
+                if st.button("Remove uploaded PDF"):
+                    st.session_state.uploaded_backends = None
+                    st.session_state.uploaded_meta = None
+                    st.session_state.uploaded_key = None
+                    st.session_state.uploader_nonce += 1
+                    st.rerun()
+                scope = st.radio(
+                    "Search scope",
+                    ["Synthetic + your upload", "Your upload only",
+                     "Synthetic only"])
+            else:
+                scope = "Synthetic only"
+            combined_backend, uploaded_backend = (
+                st.session_state.uploaded_backends or (None, None))
+            backend = {"Synthetic + your upload": combined_backend,
+                       "Your upload only": uploaded_backend}.get(
+                           scope, synthetic_backend)
+            choice = st.selectbox(
+                "Category filter (synthetic scope)",
+                ["All categories", "HR", "IT", "Finance"],
+                disabled=scope != "Synthetic only")
+            category = (None if choice == "All categories" or scope != "Synthetic only"
+                        else choice)
         else:
             category = st.text_input("Category filter",
                                      placeholder="All categories") or None
@@ -230,13 +309,6 @@ def main() -> None:
             st.link_button("Build this for your documents →", contact_url)
             st.caption("Databricks + PySpark + RAG by TricodingDaily. "
                        "Client version runs in your own Databricks workspace.")
-
-    if "history" not in st.session_state:
-        st.session_state.history = []
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
-    if "demo_timestamps" not in st.session_state:
-        st.session_state.demo_timestamps = []
 
     def allow_request() -> bool:
         if mode != "public":
@@ -306,7 +378,8 @@ def main() -> None:
 
     with documents_tab:
         if mode == "public":
-            st.caption("Preloaded synthetic PDFs. Uploads are disabled in the public demo.")
+            st.caption("Preloaded synthetic PDFs plus your session-only upload "
+                       "(use the sidebar uploader; remove it there any time).")
             st.dataframe(backend.documents(), width="stretch")
         elif st.button("Load documents"):
             try:

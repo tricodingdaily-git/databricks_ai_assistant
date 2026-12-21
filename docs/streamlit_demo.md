@@ -1,18 +1,22 @@
 # Streamlit demo shapes
 
-Nothing here is deployed yet. Publishing needs explicit approval.
+Public demo is live at tricodingdaily-lakehouse-ai.streamlit.app.
 
-## Public demo (Streamlit Community Cloud) — built, not deployed
+## Public demo (Streamlit Community Cloud) — live
 
 Entrypoint: `demo/app.py` with `demo/requirements.txt` beside it (Community
 Cloud installs the requirements file next to the main file). It sets
 `LAKEHOUSE_DEMO_MODE=public`.
 
-- **Synthetic documents only.** Three fictional Acme Widgets PDFs (HR
-  policy, IT runbook, finance SOP) are generated at startup from
-  `src/demo/synthetic.py`; no binary PDFs are committed and uploads are
-  disabled in the UI. Regenerate locally for inspection with
-  `python scripts/generate_demo_pdfs.py`.
+- **Synthetic documents + capped session upload.** Three fictional
+  Acme Widgets PDFs (HR policy, IT runbook, finance SOP) are generated
+  at startup from `src/demo/synthetic.py`; no binary PDFs are committed.
+  Visitors may upload ONE PDF (max 5 MB, 20 pages, ~60k chars/100
+  chunks, 5 uploads/session/hour): parsed from memory, session-only,
+  never written to disk/shared index, removable in the UI, with a
+  do-not-upload-private/client-data warning. Search scope toggles
+  synthetic+upload / upload-only / synthetic-only. Regenerate synthetic
+  PDFs locally with `python scripts/generate_demo_pdfs.py`.
 - **No LLM key, no per-question spend.** Answers are extractive: verbatim
   sentences from the retrieved synthetic excerpts with `[n]` citations.
   The relevance gate runs first, so unrelated questions return the
@@ -21,9 +25,9 @@ Cloud installs the requirements file next to the main file). It sets
   start), in-memory numpy cosine + lexical retrieval over the demo chunks.
   No FAISS, FastAPI, OpenAI, PySpark or Databricks packages in
   `demo/requirements.txt`.
-- **Abuse caps:** 20 questions/searches per session per hour, 500-char
-  questions, top-k capped at 5, sample-question buttons, synthetic-only
-  banner, contact CTA via `DEMO_CONTACT_URL` (defaults to the GitHub repo).
+- **Abuse caps:** 20 questions/searches and 5 uploads per session per
+  hour, 500-char questions, top-k capped at 5, sample-question buttons,
+  warning banner, contact CTA via `DEMO_CONTACT_URL` (defaults to repo).
 - **Ephemeral by design:** index and chat history vanish on restart; the
   synthetic index rebuilds at startup. Never enter private/client data.
 - `DEMO_EMBEDDER=hashing` swaps in a deterministic bag-of-words embedder

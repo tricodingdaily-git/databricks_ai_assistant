@@ -67,7 +67,8 @@ def test_public_backend_and_mode(monkeypatch, demo_service):
     assert payload["references"][0]["source_name"] == "synthetic-hr-policy.pdf"
     assert len(backend.documents()) == 3
     assert "synthetic" in streamlit_app.PUBLIC_DEMO_BANNER
-    assert "Uploads are disabled" in streamlit_app.PUBLIC_DEMO_BANNER
+    assert "session-only" in streamlit_app.PUBLIC_DEMO_BANNER
+    assert "never upload private" in streamlit_app.PUBLIC_DEMO_BANNER
 
 
 def test_demo_session_limit():
