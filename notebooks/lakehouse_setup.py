@@ -1,21 +1,50 @@
 # Databricks notebook source
 # Inspection-only by default. This notebook never creates a schema or volume.
+# No %pip install is needed or wanted: the Databricks runtime provides
+# PySpark/Delta, and this notebook only needs the project's pure-Python
+# validation/reporting modules. Installing the full project would pull
+# torch/faiss/streamlit onto serverless for no reason.
 import os
 import sys
 
-for candidate in (os.path.abspath("src"), os.path.abspath(os.path.join("..", "src"))):
-    if os.path.isdir(candidate) and candidate not in sys.path:
-        sys.path.insert(0, candidate)
 
-from databricks.validation import (
-    MERGE_KEYS,
-    TABLE_COLUMNS,
-    require_write_authorization,
-    validate_existing_table_schema,
-    validate_source_merge_key_uniqueness,
-    validate_source_schema,
-)
-from databricks.reporting import (
+def _find_project_src():
+    """Locate src/lakehouse_databricks without assuming the working directory.
+
+    The project package is named lakehouse_databricks (not databricks) so it
+    can never collide with the Databricks SDK/runtime package. Search, in
+    order: $LAKEHOUSE_REPO_ROOT, this file's ancestors (Git folders), then
+    the current directory and its ancestors.
+    """
+    candidates = []
+    env_root = os.environ.get("LAKEHOUSE_REPO_ROOT")
+    if env_root:
+        candidates.append(env_root)
+    notebook_file = globals().get("__file__")
+    if notebook_file:
+        candidates.extend(str(parent) for parent in
+                          __import__("pathlib").Path(notebook_file).resolve().parents)
+    cwd = os.getcwd()
+    candidates.append(cwd)
+    candidates.extend(str(parent) for parent in __import__("pathlib").Path(cwd).resolve().parents)
+    for candidate in candidates:
+        src = os.path.join(candidate, "src")
+        if os.path.isfile(os.path.join(src, "lakehouse_databricks", "validation.py")):
+            return src
+        if os.path.isfile(os.path.join(candidate, "lakehouse_databricks", "validation.py")):
+            return candidate
+    raise RuntimeError(
+        "Could not locate src/lakehouse_databricks. Run from the cloned Git "
+        "folder or set LAKEHOUSE_REPO_ROOT to the repository root.")
+
+
+_src = _find_project_src()
+if _src not in sys.path:
+    sys.path.insert(0, _src)
+
+from pyspark.sql import functions as F
+
+from lakehouse_databricks.reporting import (
     aggregate_input_metrics,
     format_input_metrics,
     input_count_status,
@@ -23,22 +52,60 @@ from databricks.reporting import (
     table_status,
     validation_status,
 )
-from pyspark.sql import functions as F
+from lakehouse_databricks.validation import (
+    MERGE_KEYS,
+    PREFLIGHT_RELATIONSHIPS,
+    TABLE_COLUMNS,
+    require_write_authorization,
+    validate_existing_table_schema,
+    validate_input_schema,
+    validate_source_merge_key_uniqueness,
+    validate_source_schema,
+)
 
 
-def input_type_ok(field_name, expected, actual):
-    if field_name == "category" and actual in {"void", "null"}:
-        return True
-    if expected == "int":
-        return actual in {"int", "bigint"}
-    if expected == "array":
-        return actual in {"array<float>", "array<double>"}
-    return expected == actual
+def _resolve_spark():
+    session = globals().get("spark")
+    if session is not None:
+        return session
+    from pyspark.sql import SparkSession
 
+    session = SparkSession.getActiveSession()
+    if session is None:
+        raise RuntimeError(
+            "No active Spark session. Run this as a Databricks notebook/job "
+            "with Spark attached; it does not create its own cluster session.")
+    return session
+
+
+def _resolve_dbutils(session):
+    utils = globals().get("dbutils")
+    if utils is not None:
+        return utils
+    try:
+        from pyspark.dbutils import DBUtils
+
+        return DBUtils(session)
+    except Exception as exc:
+        raise RuntimeError(
+            "dbutils is unavailable. Run inside Databricks (notebook or job) "
+            "so widgets can be read.") from exc
+
+
+spark = _resolve_spark()
+dbutils = _resolve_dbutils(spark)
 
 spark.conf.set("spark.sql.session.timeZone", "UTC")
 
-catalog, schema, volume = "workspace", "ai_agent", "ai_documents"
+dbutils.widgets.text("catalog", "tricodingdaily", "Target catalog")
+dbutils.widgets.text("schema", "lakehouse_ai", "Target schema")
+dbutils.widgets.text("volume", "landing", "Target volume")
+catalog = dbutils.widgets.get("catalog").strip()
+schema = dbutils.widgets.get("schema").strip()
+volume = dbutils.widgets.get("volume").strip()
+for _name, _value in (("catalog", catalog), ("schema", schema), ("volume", volume)):
+    if not _value.replace("_", "").isalnum() or not _value[0].isalpha():
+        raise ValueError(f"Widget {_name} must be a simple identifier, got {_value!r}")
 volume_root = f"/Volumes/{catalog}/{schema}/{volume}"
 tables = tuple(TABLE_COLUMNS)
 
@@ -69,6 +136,66 @@ def volume_names_from_result(result):
 
 def writes_are_authorized(write_enabled, confirmation):
     return bool(write_enabled) and confirmation == f"WRITE {catalog}.{schema}"
+
+
+def target_preflight_errors(session, catalog_name, schema_name, existing_tables):
+    """Read-only integrity gate over existing target tables.
+
+    Returns a list of blocking problems: non-Delta format, null/empty or
+    duplicate merge keys, and orphan child rows. Missing tables are not
+    errors (the guarded write path may create them), but a populated child
+    whose parent table is missing is already orphaned. This must run and
+    pass before any CREATE or MERGE so dirty targets are never partially
+    written.
+    """
+    errors = []
+    frames = {}
+    for table in tables:
+        if table not in existing_tables:
+            continue
+        qualified = f"{catalog_name}.{schema_name}.{table}"
+        try:
+            detail_rows = session.sql(
+                f"DESCRIBE DETAIL `{catalog_name}`.`{schema_name}`.`{table}`").collect()
+            formats = {str(value).casefold() for row in detail_rows for value in row
+                       if isinstance(value, str)}
+            if "delta" not in formats:
+                errors.append(f"{qualified} is not a Delta table (DESCRIBE DETAIL format missing)")
+        except Exception as exc:  # noqa: BLE001 - surface any backend failure in UI/report
+            errors.append(f"{qualified} Delta format could not be verified: {type(exc).__name__}")
+        frame = session.table(qualified)
+        frames[table] = frame
+        key = MERGE_KEYS[table]
+        bad_keys = frame.filter(
+            F.col(key).isNull() | (F.trim(F.col(key).cast("string")) == "")
+        ).limit(1).count()
+        if bad_keys:
+            errors.append(f"{qualified} contains null or empty merge key {key}")
+        duplicates = (frame.filter(F.col(key).isNotNull())
+                      .groupBy(key).count().filter(F.col("count") > 1).limit(1).count())
+        if duplicates:
+            errors.append(f"{qualified} contains duplicate merge key {key} values")
+    for child, child_cols, parent, parent_cols in PREFLIGHT_RELATIONSHIPS:
+        if child not in frames:
+            continue
+        child_keys = [c.strip() for c in child_cols.split(",")]
+        parent_keys = [c.strip() for c in parent_cols.split(",")]
+        if parent not in frames:
+            if frames[child].limit(1).count():
+                errors.append(
+                    f"{catalog_name}.{schema_name}.{child} has rows but parent "
+                    f"{parent} is missing; existing rows are orphaned")
+            continue
+        orphans = frames[child].join(
+            frames[parent].select(*parent_keys).distinct(),
+            [frames[child][c] == frames[parent][p] for c, p in zip(child_keys, parent_keys)],
+            "left_anti",
+        ).limit(1).count()
+        if orphans:
+            errors.append(
+                f"{catalog_name}.{schema_name}.{child} contains orphan rows "
+                f"referencing missing {parent} ({parent_cols})")
+    return errors
 
 
 dbutils.widgets.text("input_path", "", "JSONL path inside the project volume (optional)")
@@ -102,6 +229,14 @@ for table in tables:
     else:
         print(f"Missing table (inspection will not create): {qualified}")
 
+preflight_errors = target_preflight_errors(spark, catalog, schema, existing)
+if preflight_errors:
+    print("Target preflight: BLOCKED")
+    for error in preflight_errors:
+        print(f" - {error}")
+else:
+    print("Target preflight: PASS (missing tables are create-ok; existing tables are clean)")
+
 input_path = dbutils.widgets.get("input_path").strip()
 write_enabled = dbutils.widgets.get("execute_writes").strip().casefold() == "true"
 confirmation = dbutils.widgets.get("write_confirmation").strip()
@@ -114,18 +249,12 @@ if input_path:
     input_path = input_path.replace("\\", "/")
     if not input_path.startswith(volume_root + "/") or ".." in input_path.split("/"):
         raise ValueError(f"input_path must be inside the configured project volume {volume_root}/")
+    if any(char in input_path for char in "*?[]{}") or not input_path.casefold().endswith(".jsonl"):
+        raise ValueError("input_path must be a single .jsonl file, not a glob pattern or directory")
     rows = spark.read.option("mode", "FAILFAST").json(input_path)
 
-    required_types = {
-        "doc_id": "string", "source_name": "string", "source_path": "string",
-        "content_sha256": "string", "category": "string", "page_count": "int",
-        "extracted_text": "string", "chunk_id": "string", "chunk_index": "int",
-        "page_number": "int", "chunk_text": "string", "model_version": "string",
-        "dimension": "int", "embedding": "array",
-    }
-    optional_types = {"version_id": "string", "embedding_id": "string", "document_chunk_count": "int"}
     actual_types = {field.name.casefold(): field.dataType.simpleString().casefold() for field in rows.schema.fields}
-    missing = sorted(set(required_types) - actual_types.keys())
+    missing, incompatible = validate_input_schema(actual_types)
     if missing:
         print("Input file accessibility: PASS")
         record_count = int(rows.count())
@@ -135,12 +264,6 @@ if input_path:
         print(f"Input schema status: FAIL; missing fields: {missing}")
         print("Validation status: FAIL")
         raise ValueError(f"JSONL input is missing required fields: {missing}")
-    incompatible = [f"{name}: expected {kind}, found {actual_types[name]}"
-                    for name, kind in required_types.items()
-                    if not input_type_ok(name, kind, actual_types[name])]
-    incompatible.extend(f"{name}: expected {kind}, found {actual_types[name]}"
-                        for name, kind in optional_types.items()
-                        if name in actual_types and not type_ok(kind, actual_types[name]))
     if incompatible:
         print("Input file accessibility: PASS")
         record_count = int(rows.count())
@@ -264,12 +387,12 @@ if input_path:
         raise ValueError("JSONL must contain only the current version for each logical doc_id")
 
     bronze = rows.select("version_id", "doc_id", "source_name", "source_path", "content_sha256", "category").dropDuplicates(["version_id"]).withColumn("ingested_at", F.current_timestamp())
-    silver = rows.select("version_id", "doc_id", "source_name", "content_sha256", "category", "page_count", "extracted_text").dropDuplicates(["version_id"]).withColumn("processed_at", F.current_timestamp())
-    chunks = rows.select("chunk_id", "doc_id", "version_id", "chunk_index", "page_number", "chunk_text", "category", "source_name")
+    silver = rows.select("version_id", "doc_id", "source_name", "content_sha256", "category", F.col("page_count").cast("int").alias("page_count"), "extracted_text").dropDuplicates(["version_id"]).withColumn("processed_at", F.current_timestamp())
+    chunks = rows.select("chunk_id", "doc_id", "version_id", F.col("chunk_index").cast("int").alias("chunk_index"), F.col("page_number").cast("int").alias("page_number"), "chunk_text", "category", "source_name")
     # Exported JSON decimal vectors infer as ARRAY<DOUBLE>; explicitly cast validated floats
     # to the target ARRAY<FLOAT> representation before building merge sources.
     embeddings = rows.select(
-        "embedding_id", "chunk_id", "model_version", "dimension",
+        "embedding_id", "chunk_id", "model_version", F.col("dimension").cast("int").alias("dimension"),
         F.col("embedding").cast("array<float>").alias("embedding"),
     )
     gold = (rows.groupBy("doc_id")
@@ -338,6 +461,11 @@ elif not authorized:
     print("Input validated. No cloud mutations; enable execute_writes and confirm the exact target to write.")
 else:
     require_write_authorization(write_enabled, confirmation, catalog, schema)
+    if preflight_errors:
+        raise ValueError(
+            "Target-integrity preflight blocked all writes; no CREATE or MERGE "
+            "was performed. Repair the existing target tables first: "
+            + "; ".join(preflight_errors))
     from delta.tables import DeltaTable
     for table in tables:
         if table not in existing:

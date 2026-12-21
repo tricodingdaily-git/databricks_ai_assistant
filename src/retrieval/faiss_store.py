@@ -28,6 +28,11 @@ class SearchResult:
     page_number: int | None
     score: float
     version_id: str = ""
+    # Component scores for relevance gating. ``score`` is the ranking score
+    # (cosine for semantic-only, RRF for hybrid); these carry the raw
+    # semantic cosine / lexical overlap when known.
+    semantic_score: float | None = None
+    lexical_score: float | None = None
 
 
 class FaissVectorStore:
@@ -75,7 +80,7 @@ class FaissVectorStore:
             chunk = self.chunks[int(idx)]
             if category is not None and chunk.category != category:
                 continue
-            results.append(SearchResult(**asdict(chunk), score=float(score)))
+            results.append(SearchResult(**asdict(chunk), score=float(score), semantic_score=float(score)))
             if len(results) >= top_k:
                 break
         return results

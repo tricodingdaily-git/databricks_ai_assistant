@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from databricks.client import DatabricksClient
+from lakehouse_databricks.client import DatabricksClient
 
 
 def main() -> None:
@@ -10,6 +10,9 @@ def main() -> None:
     result = client.inspect_target()
     # DESCRIBE results can be large; show names and observed columns, never credentials.
     summary = {key: value for key, value in result.items() if key != "descriptions"}
+    # Read-only target-integrity gate: missing tables are CREATE_OK, dirty
+    # existing tables (null/duplicate keys, orphans) report BLOCKED.
+    summary["preflight"] = client.preflight_tables()
     summary["described_tables"] = {
         name: [list(row) for row in description.rows]
         for name, description in result["descriptions"].items()

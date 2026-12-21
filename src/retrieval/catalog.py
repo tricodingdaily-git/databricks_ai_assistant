@@ -153,5 +153,9 @@ class LocalDocumentStore:
 
 
 def document_summary(document: dict) -> dict:
-    return {key: document.get(key) for key in (
+    """Public projection of a document; never includes extracted page text."""
+    summary = {key: document.get(key) for key in (
         "doc_id", "version_id", "is_current", "source_name", "source_path", "content_sha256", "category")}
+    page_texts = document.get("page_texts")
+    summary["page_count"] = len(page_texts) if isinstance(page_texts, (list, tuple)) else document.get("page_count")
+    return summary

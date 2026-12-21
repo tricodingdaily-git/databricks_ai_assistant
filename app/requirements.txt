@@ -1,0 +1,4 @@
+# Streamlit HTTP-client mode only: the UI talks to a separate FastAPI
+# service (API_URL). No torch/pyspark/databricks/dev tools belong here.
+streamlit>=1.40
+requests>=2.32

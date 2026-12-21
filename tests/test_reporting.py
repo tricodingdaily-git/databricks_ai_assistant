@@ -1,4 +1,4 @@
-from databricks.reporting import (
+from lakehouse_databricks.reporting import (
     FAILURE_METRICS,
     REQUIRED_INPUT_FIELDS,
     aggregate_input_metrics,

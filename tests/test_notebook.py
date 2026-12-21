@@ -19,7 +19,7 @@ class FakeResult:
 
 
 class FakeSpark:
-    def __init__(self, volume_columns=("database", "volumeName"), volume_rows=(("ai_agent", "ai_documents"),)):
+    def __init__(self, volume_columns=("database", "volumeName"), volume_rows=(("lakehouse_ai", "landing"),)):
         self.volume_columns = volume_columns
         self.volume_rows = volume_rows
         self.statements = []
@@ -32,9 +32,9 @@ class FakeSpark:
     def sql(self, statement):
         self.statements.append(statement)
         if statement == "SHOW CATALOGS":
-            return FakeResult(rows=(("workspace",),))
+            return FakeResult(rows=(("tricodingdaily",),))
         if statement.startswith("SHOW SCHEMAS"):
-            return FakeResult(rows=(("ai_agent",),))
+            return FakeResult(rows=(("lakehouse_ai",),))
         if statement.startswith("SHOW VOLUMES"):
             return FakeResult(rows=self.volume_rows, columns=self.volume_columns)
         if statement.startswith("SHOW TABLES"):
@@ -62,7 +62,7 @@ class FakeDbutils:
 
 
 def execute_notebook(*, volume_columns=("database", "volumeName"),
-                     volume_rows=(("ai_agent", "ai_documents"),), widget_values=None):
+                     volume_rows=(("lakehouse_ai", "landing"),), widget_values=None):
     source = NOTEBOOK_PATH.read_text(encoding="utf-8")
     namespace = {
         "spark": FakeSpark(volume_columns, volume_rows),
@@ -77,7 +77,7 @@ def execute_notebook(*, volume_columns=("database", "volumeName"),
 def test_notebook_finds_actual_two_column_show_volumes_result():
     namespace, _ = execute_notebook()
 
-    assert namespace["volume_names"] == {"ai_documents"}
+    assert namespace["volume_names"] == {"landing"}
 
 
 def test_notebook_volume_column_lookup_is_case_insensitive():
@@ -85,12 +85,12 @@ def test_notebook_volume_column_lookup_is_case_insensitive():
         volume_columns=("DATABASE", "VOLUMENAME"),
     )
 
-    assert namespace["volume_names"] == {"ai_documents"}
+    assert namespace["volume_names"] == {"landing"}
 
 
-@pytest.mark.parametrize("rows", [(("ai_agent", "another_volume"),), ()])
+@pytest.mark.parametrize("rows", [(("lakehouse_ai", "another_volume"),), ()])
 def test_notebook_reports_missing_volume(rows):
-    with pytest.raises(ValueError, match="Configured project volume workspace.ai_agent.ai_documents does not exist"):
+    with pytest.raises(ValueError, match="Configured project volume tricodingdaily.lakehouse_ai.landing does not exist"):
         execute_notebook(volume_rows=rows)
 
 
@@ -102,10 +102,10 @@ def test_notebook_reports_unexpected_show_volumes_schema():
 def test_notebook_preserves_supported_legacy_volume_result_shape():
     namespace, _ = execute_notebook(
         volume_columns=("catalog_name", "schema_name", "name", "comment"),
-        volume_rows=(("workspace", "ai_agent", "ai_documents", ""),),
+        volume_rows=(("tricodingdaily", "lakehouse_ai", "landing", ""),),
     )
 
-    assert namespace["volume_names"] == {"ai_documents"}
+    assert namespace["volume_names"] == {"landing"}
 
 
 def test_notebook_executes_inspection_only_without_mutating_sql():
@@ -114,6 +114,9 @@ def test_notebook_executes_inspection_only_without_mutating_sql():
     )
 
     assert namespace["authorized"] is False
+    assert (namespace["catalog"], namespace["schema"], namespace["volume"]) == (
+        "tricodingdaily", "lakehouse_ai", "landing")
+    assert namespace["volume_root"] == "/Volumes/tricodingdaily/lakehouse_ai/landing"
     assert namespace["write_requested"] is False
     assert "Execution mode: INSPECTION ONLY" in output
     assert "No cloud mutations (inspection-only mode)" in output
@@ -126,14 +129,14 @@ def test_notebook_write_authorization_requires_both_explicit_values():
     tree = ast.parse(NOTEBOOK_PATH.read_text(encoding="utf-8"))
     helper = next(node for node in tree.body
                   if isinstance(node, ast.FunctionDef) and node.name == "writes_are_authorized")
-    namespace = {"catalog": "workspace", "schema": "ai_agent"}
+    namespace = {"catalog": "tricodingdaily", "schema": "lakehouse_ai"}
     exec(compile(ast.Module(body=[helper], type_ignores=[]), str(NOTEBOOK_PATH), "exec"), namespace)
 
     authorize = namespace["writes_are_authorized"]
     assert not authorize(False, "")
-    assert not authorize(False, "WRITE workspace.ai_agent")
+    assert not authorize(False, "WRITE tricodingdaily.lakehouse_ai")
     assert not authorize(True, "")
-    assert authorize(True, "WRITE workspace.ai_agent")
+    assert authorize(True, "WRITE tricodingdaily.lakehouse_ai")
 
 
 def test_notebook_retains_embedding_alias_and_bigint_count():
@@ -147,14 +150,12 @@ def test_notebook_retains_embedding_alias_and_bigint_count():
 
 @pytest.mark.parametrize("actual", ["void", "null"])
 def test_notebook_accepts_all_null_optional_category(actual):
-    tree = ast.parse(NOTEBOOK_PATH.read_text(encoding="utf-8"))
-    helper = next(node for node in tree.body
-                  if isinstance(node, ast.FunctionDef) and node.name == "input_type_ok")
-    namespace = {}
-    exec(compile(ast.Module(body=[helper], type_ignores=[]), str(NOTEBOOK_PATH), "exec"), namespace)
+    from lakehouse_databricks.validation import input_type_ok
 
-    assert namespace["input_type_ok"]("category", "string", actual)
-    assert not namespace["input_type_ok"]("source_name", "string", actual)
+    assert input_type_ok("category", "string", actual)
+    assert not input_type_ok("source_name", "string", actual)
+    # The notebook must use the shared validator, not a local copy.
+    assert "validate_input_schema(actual_types)" in NOTEBOOK_PATH.read_text(encoding="utf-8")
 
 
 def test_notebook_requires_complete_manifest_and_validates_targets_before_gold():

@@ -20,7 +20,7 @@ def keyword_search(query: str, chunks, *, top_k: int = 5, category: str | None =
         if overlap:
             scored.append((overlap / len(terms), chunk))
     scored.sort(key=lambda item: item[0], reverse=True)
-    return [SearchResult(**chunk.__dict__, score=float(score)) for score, chunk in scored[:top_k]]
+    return [SearchResult(**chunk.__dict__, score=float(score), lexical_score=float(score)) for score, chunk in scored[:top_k]]
 
 
 class HybridRetriever:
@@ -36,6 +36,8 @@ class HybridRetriever:
         lexical = keyword_search(query, self.store.chunks, top_k=max(top_k * 4, top_k), category=category)
         semantic_rank = {result.chunk_id: rank for rank, result in enumerate(semantic, start=1)}
         lexical_rank = {result.chunk_id: rank for rank, result in enumerate(lexical, start=1)}
+        semantic_scores = {r.chunk_id: r.semantic_score for r in semantic}
+        lexical_scores = {r.chunk_id: r.lexical_score for r in lexical}
         by_id = {result.chunk_id: result for result in semantic + lexical}
         combined = []
         for chunk_id, result in by_id.items():
@@ -43,4 +45,7 @@ class HybridRetriever:
             k = (1 - semantic_weight) / (60 + lexical_rank[chunk_id]) if chunk_id in lexical_rank else 0
             combined.append((s + k, result))
         combined.sort(key=lambda item: item[0], reverse=True)
-        return [SearchResult(**{**result.__dict__, "score": float(score)}) for score, result in combined[:top_k]]
+        return [SearchResult(**{**result.__dict__, "score": float(score),
+                                "semantic_score": semantic_scores.get(result.chunk_id),
+                                "lexical_score": lexical_scores.get(result.chunk_id)})
+                for score, result in combined[:top_k]]
