@@ -1,15 +1,11 @@
-# Single-process public demo (LAKEHOUSE_DEMO_MODE=inprocess), e.g. Streamlit
-# Community Cloud. Deliberately excludes pyspark, databricks-sdk, uvicorn
-# and dev tools. Storage is ephemeral; ship a pre-baked synthetic index or
-# rebuild from synthetic documents at startup. See docs/streamlit_demo.md.
+# Public synthetic demo only (demo/app.py on Streamlit
+# Community Cloud). No pyspark, databricks-sdk, fastapi, openai, faiss
+# or dev tools: answers are extractive, retrieval is in-memory numpy.
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch>=2.6,<3
 streamlit>=1.40
 requests>=2.32
-fastapi>=0.115
 numpy>=1.26
-openai>=1.50
 pypdf>=5.0
 python-dotenv>=1.0
-faiss-cpu>=1.9
 sentence-transformers>=3.3

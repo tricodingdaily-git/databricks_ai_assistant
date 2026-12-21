@@ -1,6 +1,59 @@
 # Streamlit demo shapes
 
-Two supported shapes; nothing here is deployed yet.
+Nothing here is deployed yet. Publishing needs explicit approval.
+
+## Public demo (Streamlit Community Cloud) — built, not deployed
+
+Entrypoint: `demo/app.py` with `demo/requirements.txt` beside it (Community
+Cloud installs the requirements file next to the main file). It sets
+`LAKEHOUSE_DEMO_MODE=public`.
+
+- **Synthetic documents only.** Three fictional Acme Widgets PDFs (HR
+  policy, IT runbook, finance SOP) are generated at startup from
+  `src/demo/synthetic.py`; no binary PDFs are committed and uploads are
+  disabled in the UI. Regenerate locally for inspection with
+  `python scripts/generate_demo_pdfs.py`.
+- **No LLM key, no per-question spend.** Answers are extractive: verbatim
+  sentences from the retrieved synthetic excerpts with `[n]` citations.
+  The relevance gate runs first, so unrelated questions return the
+  no-evidence message instead of an invented answer.
+- **Embeddings:** local `all-MiniLM-L6-v2` on CPU (downloaded on cold
+  start), in-memory numpy cosine + lexical retrieval over the demo chunks.
+  No FAISS, FastAPI, OpenAI, PySpark or Databricks packages in
+  `demo/requirements.txt`.
+- **Abuse caps:** 20 questions/searches per session per hour, 500-char
+  questions, top-k capped at 5, sample-question buttons, synthetic-only
+  banner, contact CTA via `DEMO_CONTACT_URL` (defaults to the GitHub repo).
+- **Ephemeral by design:** index and chat history vanish on restart; the
+  synthetic index rebuilds at startup. Never enter private/client data.
+- `DEMO_EMBEDDER=hashing` swaps in a deterministic bag-of-words embedder
+  for CI/headless smoke only; do not set it on the public deployment.
+
+### Deploy steps (user, after approval)
+
+1. Go to https://share.streamlit.io and sign in with GitHub
+   (`tricodingdaily-git`); authorize Streamlit for the
+   `databricks_ai_assistant` repository if prompted.
+2. Click **Create app** → **Deploy a public app from GitHub**.
+3. Repository: `tricodingdaily-git/databricks_ai_assistant`;
+   Branch: `main` (after the demo PR is merged);
+   Main file path: `demo/app.py`.
+4. App URL: choose a subdomain, e.g. `lakehouse-ai-demo`.
+5. Advanced settings: Python 3.12. Secrets: none required. Optionally set
+   `DEMO_CONTACT_URL` to a LinkedIn/Upwork/Fiverr profile URL once live.
+   Do **not** add `OPENAI_API_KEY`, Databricks tokens or any client secret.
+6. Click **Deploy**. First build installs CPU torch + MiniLM and can take
+   several minutes; the app sleeps when idle and wakes on visit.
+7. Verify: banner visible, sample question answers with citations,
+   unrelated question (e.g. cooking) returns no-evidence, Documents tab
+   lists the 3 synthetic PDFs, mobile layout readable.
+8. Share the public URL for the portfolio/freelance profiles.
+
+### Remaining verification at deploy time
+
+1. Cold-start time and memory with CPU torch + MiniLM on the free tier.
+2. Sleep/wake behaviour and public-URL abuse in practice.
+3. Screenshots for portfolio/gigs from the live URL.
 
 ## HTTP mode (local / private demo)
 
@@ -8,28 +61,13 @@ Two supported shapes; nothing here is deployed yet.
 - UI dependencies only: `app/requirements.txt` (streamlit + requests).
 - Set `API_URL` and `API_KEY`; the UI sends `X-API-Key` to the API.
 - This is the private/client-demo shape: API auth, rate limits and cost
-  caps apply, and document storage stays on the API host.
+  caps apply, and document storage stays on the API host. Client
+  documents stay in the client's environment; no retained client files
+  without explicit consent.
 
-## In-process mode (single-process public demo)
+## In-process mode (legacy single-process shape)
 
-- Set `LAKEHOUSE_DEMO_MODE=inprocess` and install `requirements-demo.txt`
-  (no pyspark, databricks-sdk, uvicorn or dev tools).
-- The service layer runs inside the Streamlit process, which is the only
-  shape Streamlit Community Cloud can host (one process, no sidecar API).
-- **Ephemeral storage:** SQLite catalog, FAISS index and model cache are
-  lost on restart. Ship a pre-baked synthetic index or rebuild from
-  synthetic documents at startup; the UI shows an ephemeral-storage warning.
-- **Synthetic documents only.** No uploads of private/client files, no
-  retained client data. Chat either needs a capped `OPENAI_API_KEY` in
-  platform secrets or runs search-only; decide before publishing.
-- Secrets come from the platform secret store / environment, never `.env`
-  files committed to Git.
-
-## Remaining verification before any public deployment
-
-1. Cold-start time and memory with CPU torch + MiniLM on the free tier.
-2. Pre-baked index packaging and startup rebuild path.
-3. Platform secret wiring (`API_KEY` not needed in-process; `OPENAI_API_KEY`
-   only if capped chat is funded).
-4. Abuse controls for a public URL (the in-process demo bypasses API rate
-   limits, so keep chat disabled or tightly capped).
+- `LAKEHOUSE_DEMO_MODE=inprocess` embeds the full service layer
+  (SQLite catalog + FAISS) in the Streamlit process. Superseded for the
+  public demo by `public` mode above; kept for local experimentation.
+  Storage is ephemeral and chat needs a configured LLM key there.
