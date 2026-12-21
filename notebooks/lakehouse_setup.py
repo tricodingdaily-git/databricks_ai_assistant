@@ -97,7 +97,15 @@ dbutils = _resolve_dbutils(spark)
 
 spark.conf.set("spark.sql.session.timeZone", "UTC")
 
-catalog, schema, volume = "workspace", "ai_agent", "ai_documents"
+dbutils.widgets.text("catalog", "workspace", "Target catalog")
+dbutils.widgets.text("schema", "lakehouse_ai", "Target schema")
+dbutils.widgets.text("volume", "landing", "Target volume")
+catalog = dbutils.widgets.get("catalog").strip()
+schema = dbutils.widgets.get("schema").strip()
+volume = dbutils.widgets.get("volume").strip()
+for _name, _value in (("catalog", catalog), ("schema", schema), ("volume", volume)):
+    if not _value.replace("_", "").isalnum() or not _value[0].isalpha():
+        raise ValueError(f"Widget {_name} must be a simple identifier, got {_value!r}")
 volume_root = f"/Volumes/{catalog}/{schema}/{volume}"
 tables = tuple(TABLE_COLUMNS)
 

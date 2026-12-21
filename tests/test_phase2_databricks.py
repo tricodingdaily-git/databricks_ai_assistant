@@ -199,9 +199,9 @@ class FakeSpark:
         if statement == "SHOW CATALOGS":
             return FakeResult(rows=(("workspace",),))
         if statement.startswith("SHOW SCHEMAS"):
-            return FakeResult(rows=(("ai_agent",),))
+            return FakeResult(rows=(("lakehouse_ai",),))
         if statement.startswith("SHOW VOLUMES"):
-            return FakeResult(rows=(("ai_agent", "ai_documents"),),
+            return FakeResult(rows=(("lakehouse_ai", "landing"),),
                               columns=("database", "volumeName"))
         if statement.startswith("SHOW TABLES"):
             return FakeResult()
@@ -248,7 +248,7 @@ def execute_notebook(monkeypatch, widget_values):
 def test_notebook_inspection_executes_exporter_shaped_input(monkeypatch):
     """Regression for P0-1: optional exporter fields must not crash validation."""
     namespace, output = execute_notebook(monkeypatch, {
-        "input_path": "/Volumes/workspace/ai_agent/ai_documents/ingest.jsonl",
+        "input_path": "/Volumes/workspace/lakehouse_ai/landing/ingest.jsonl",
         "execute_writes": "false", "write_confirmation": "",
     })
     assert namespace["authorized"] is False
@@ -263,7 +263,7 @@ def test_notebook_inspection_executes_exporter_shaped_input(monkeypatch):
 def test_notebook_rejects_glob_input_path(monkeypatch):
     with pytest.raises(ValueError, match="single .jsonl file"):
         execute_notebook(monkeypatch, {
-            "input_path": "/Volumes/workspace/ai_agent/ai_documents/*.jsonl",
+            "input_path": "/Volumes/workspace/lakehouse_ai/landing/*.jsonl",
             "execute_writes": "false", "write_confirmation": "",
         })
 
@@ -293,8 +293,8 @@ def test_notebook_preflight_detects_duplicates_and_orphans(monkeypatch):
         "input_path": "", "execute_writes": "false", "write_confirmation": "",
     })
     frames = {
-        "workspace.ai_agent.ai_docs_bronze": DirtyFrame(),
-        "workspace.ai_agent.ai_docs_silver": DirtyFrame(duplicate=True, orphan=True),
+        "workspace.lakehouse_ai.ai_docs_bronze": DirtyFrame(),
+        "workspace.lakehouse_ai.ai_docs_silver": DirtyFrame(duplicate=True, orphan=True),
     }
 
     class Session:
@@ -306,7 +306,7 @@ def test_notebook_preflight_detects_duplicates_and_orphans(monkeypatch):
             return frames[name]
 
     errors = namespace["target_preflight_errors"](
-        Session(), "workspace", "ai_agent", {"ai_docs_bronze", "ai_docs_silver"})
+        Session(), "workspace", "lakehouse_ai", {"ai_docs_bronze", "ai_docs_silver"})
     assert any("duplicate merge key" in e for e in errors)
     assert any("orphan" in e for e in errors)
 
