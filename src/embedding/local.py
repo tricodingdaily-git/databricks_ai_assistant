@@ -37,6 +37,8 @@ class SentenceTransformerEmbedder:
                     resolved_revision = candidate.parent.name if candidate.parent.parent.name == "snapshots" else None
             except (OSError, ValueError):
                 resolved_revision = None
+        if not resolved_revision and not (len(revision) == 40 and all(char in "0123456789abcdef" for char in revision.casefold())):
+            raise ValueError("Embedding model revision must resolve to an immutable 40-character commit hash")
         self.model_version = f"{model_name}@{resolved_revision or revision}"
 
     def encode(self, texts: Sequence[str]) -> np.ndarray:

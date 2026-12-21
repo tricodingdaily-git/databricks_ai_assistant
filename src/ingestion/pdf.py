@@ -4,6 +4,7 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from ingestion.identity import LogicalPathError, normalize_source_path as _normalize_source_path
 from pypdf import PdfReader
 
 
@@ -19,13 +20,24 @@ class ExtractedDocument:
     content_sha256: str
     page_texts: tuple[str, ...]
     category: str | None = None
+    version_id: str = ""
+    is_current: bool = True
 
     @property
     def text(self) -> str:
         return "\n\n".join(page for page in self.page_texts if page.strip())
 
 
-def extract_pdf(path: str | Path, *, category: str | None = None, max_bytes: int = 100_000_000) -> ExtractedDocument:
+def normalize_source_path(source_path: str | Path) -> str:
+    """Return a portable logical path; absolute and traversal paths are rejected."""
+    try:
+        return _normalize_source_path(source_path)
+    except LogicalPathError as exc:
+        raise DocumentValidationError(str(exc)) from exc
+
+
+def extract_pdf(path: str | Path, *, source_path: str | Path | None = None,
+                category: str | None = None, max_bytes: int = 100_000_000) -> ExtractedDocument:
     pdf_path = Path(path)
     if not pdf_path.is_file():
         raise DocumentValidationError(f"PDF does not exist: {pdf_path}")
@@ -43,6 +55,9 @@ def extract_pdf(path: str | Path, *, category: str | None = None, max_bytes: int
     if b"%%EOF" not in raw[-4096:]:
         raise DocumentValidationError("PDF is truncated or missing its EOF marker")
     digest = hashlib.sha256(raw).hexdigest()
+    canonical_path = normalize_source_path(source_path if source_path is not None else pdf_path.name)
+    doc_id = hashlib.sha256(canonical_path.encode("utf-8")).hexdigest()
+    version_id = hashlib.sha256(f"{doc_id}:{digest}".encode("utf-8")).hexdigest()
     try:
         reader = PdfReader(pdf_path, strict=False)
         if reader.is_encrypted:
@@ -56,10 +71,11 @@ def extract_pdf(path: str | Path, *, category: str | None = None, max_bytes: int
         raise DocumentValidationError("PDF contains no extractable text (scanned PDFs need OCR)")
 
     return ExtractedDocument(
-        doc_id=digest,
+        doc_id=doc_id,
         source_name=pdf_path.name,
-        source_path=str(pdf_path.resolve()),
+        source_path=canonical_path,
         content_sha256=digest,
         page_texts=pages,
+        version_id=version_id,
         category=category,
     )

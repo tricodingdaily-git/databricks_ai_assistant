@@ -17,6 +17,13 @@ class TextChunk:
     category: str | None
     chunk_index: int
     page_number: int | None = None
+    version_id: str = ""
+
+
+def deterministic_chunk_id(doc_id: str, version_id: str, page_number: int | None,
+                           chunk_index: int, text: str) -> str:
+    return hashlib.sha256(
+        f"{doc_id}:{version_id}:{page_number}:{chunk_index}:{text}".encode("utf-8")).hexdigest()
 
 
 def chunk_document(document: ExtractedDocument, *, chunk_size: int = 1000, overlap: int = 150) -> list[TextChunk]:
@@ -41,9 +48,11 @@ def chunk_document(document: ExtractedDocument, *, chunk_size: int = 1000, overl
             fragment = text[start:end].strip()
             if fragment:
                 index = len(chunks)
-                stable = hashlib.sha256(f"{document.doc_id}:{page_number}:{index}:{fragment}".encode()).hexdigest()
+                version_id = document.version_id or hashlib.sha256(
+                    f"{document.doc_id}:{document.content_sha256}".encode("utf-8")).hexdigest()
+                stable = deterministic_chunk_id(document.doc_id, version_id, page_number, index, fragment)
                 chunks.append(TextChunk(stable, document.doc_id, fragment, document.source_name,
-                                        document.source_path, document.category, index, page_number))
+                                        document.source_path, document.category, index, page_number, version_id))
             if end >= len(text):
                 break
             start = max(start + 1, end - overlap)

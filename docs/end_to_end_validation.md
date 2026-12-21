@@ -7,7 +7,17 @@
 
 No Databricks workspace hostname or personal account identifiers are recorded in this report.
 
-## Current read-only cloud and GitHub validation (2026-12-01)
+## Current local verification (2026-12-19)
+
+- Python: 3.12.10, 64-bit.
+- Full suite: **118 passed** in 27.37 seconds using `-p no:cacheprovider`.
+- `pip check`: **No broken requirements found.**
+- `git diff --check`: **passed**; Git printed line-ending conversion warnings only.
+- Ruff: **not run**; Ruff is not installed in the project environment.
+- Databricks CLI: **not run**; Windows returned `Access is denied` when invoking the executable. Current authentication and workspace metadata are therefore **UNKNOWN**. The previously reported 2026-12-01 metadata inspection is historical and was not repeated.
+- No Databricks SQL, upload, notebook, or cloud mutation was run. No cloud resources were changed.
+- Initial working tree on 2026-12-19: 21 modified tracked files plus 2 untracked files. After local corrections and documentation updates: 26 modified tracked files plus 2 untracked files; no commit or push was made.
+## Historical read-only cloud and GitHub validation (2026-12-01)
 
 ### Databricks authentication and workspace discovery
 
