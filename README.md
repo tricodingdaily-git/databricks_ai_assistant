@@ -27,6 +27,18 @@ Each new JSONL row carries the expected chunk count for its document version. Va
 
 Set `OPENAI_API_KEY` in `.env` only if you want LLM answer generation. Search and ingestion do not require an API key. Never commit `.env`.
 
+## Public demo (synthetic, no LLM key)
+
+A public Streamlit demo is built but **not deployed yet**: three fictional
+Acme Widgets PDFs (HR policy, IT runbook, finance SOP) generated at startup,
+extractive answers quoted with citations, uploads disabled, per-session
+question cap, and no OpenAI/Databricks key. Entrypoint `demo/app.py` with
+slim `demo/requirements.txt`; deploy steps for Streamlit Community Cloud are
+in [docs/streamlit_demo.md](docs/streamlit_demo.md). Run it locally with
+`streamlit run demo/app.py` after installing `demo/requirements.txt`
+(first run downloads MiniLM). Generate the synthetic PDFs for inspection
+with `python scripts/generate_demo_pdfs.py`.
+
 ## API
 
 Protected endpoints require an `X-API-Key` header matching `API_KEY` in `.env` (or `Authorization: Bearer <key>`); without a configured key they fail closed with 503. `GET /health` is public. `/documents` returns summaries only, never extracted page text. Chat/search are rate-limited and `top_k` is capped at 10.

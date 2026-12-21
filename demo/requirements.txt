@@ -1,0 +1,11 @@
+# Public synthetic demo only (demo/app.py on Streamlit
+# Community Cloud). No pyspark, databricks-sdk, fastapi, openai, faiss
+# or dev tools: answers are extractive, retrieval is in-memory numpy.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.6,<3
+streamlit>=1.40
+requests>=2.32
+numpy>=1.26
+pypdf>=5.0
+python-dotenv>=1.0
+sentence-transformers>=3.3
