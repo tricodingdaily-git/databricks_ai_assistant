@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from typing import TYPE_CHECKING
 
 from embedding.local import TextEmbedder
-from retrieval.faiss_store import FaissVectorStore, SearchResult
+from retrieval.types import SearchResult
+
+if TYPE_CHECKING:
+    from retrieval.faiss_store import FaissVectorStore
 
 
 def keyword_search(query: str, chunks, *, top_k: int = 5, category: str | None = None) -> list[SearchResult]:

@@ -6,33 +6,27 @@ import os
 import re
 import tempfile
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 
-import faiss
 import numpy as np
 
 from embedding.local import EMBEDDING_DIMENSION, TextEmbedder
 from processing.chunking import TextChunk
+from retrieval.types import SearchResult
+
+__all__ = ["FaissVectorStore", "SearchResult"]
 
 
-@dataclass(frozen=True)
-class SearchResult:
-    chunk_id: str
-    doc_id: str
-    text: str
-    source_name: str
-    source_path: str
-    category: str | None
-    chunk_index: int
-    page_number: int | None
-    score: float
-    version_id: str = ""
-    # Component scores for relevance gating. ``score`` is the ranking score
-    # (cosine for semantic-only, RRF for hybrid); these carry the raw
-    # semantic cosine / lexical overlap when known.
-    semantic_score: float | None = None
-    lexical_score: float | None = None
+def _import_faiss():
+    try:
+        import faiss
+    except ModuleNotFoundError as exc:
+        raise ModuleNotFoundError(
+            "FAISS is required for FaissVectorStore; install faiss-cpu "
+            "(the public demo uses in-memory retrieval and does not need it)"
+        ) from exc
+    return faiss
 
 
 class FaissVectorStore:
@@ -42,7 +36,7 @@ class FaissVectorStore:
                  dimension: int = EMBEDDING_DIMENSION, *, model_version: str | None = None) -> None:
         self.dimension = dimension
         self.model_version = model_version
-        self.index = faiss.IndexFlatIP(dimension)
+        self.index = _import_faiss().IndexFlatIP(dimension)
         self.chunks: list[TextChunk] = []
         if chunks is not None and vectors is not None:
             self.rebuild(chunks, vectors, model_version=model_version)
@@ -55,7 +49,7 @@ class FaissVectorStore:
             raise ValueError(f"Expected ({len(chunks)}, {self.dimension}) vectors, got {vectors.shape}")
         if len(vectors) and not np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-3):
             raise ValueError("FAISS cosine index requires normalized vectors")
-        self.index = faiss.IndexFlatIP(self.dimension)
+        self.index = _import_faiss().IndexFlatIP(self.dimension)
         self.index.add(np.ascontiguousarray(vectors))
         self.chunks = list(chunks)
         self.model_version = model_version
@@ -95,7 +89,7 @@ class FaissVectorStore:
         chunks_payload = json.dumps([asdict(chunk) for chunk in self.chunks], ensure_ascii=False, indent=2)
         chunk_digest = hashlib.sha256("\n".join(chunk.chunk_id for chunk in self.chunks).encode()).hexdigest()
         try:
-            faiss.write_index(self.index, str(staging / "chunks.faiss"))
+            _import_faiss().write_index(self.index, str(staging / "chunks.faiss"))
             (staging / "chunks.json").write_text(chunks_payload, encoding="utf-8")
             index_digest = hashlib.sha256((staging / "chunks.faiss").read_bytes()).hexdigest()
             (staging / "metadata.json").write_text(json.dumps({
@@ -126,7 +120,7 @@ class FaissVectorStore:
                 raise ValueError("Invalid FAISS active generation pointer")
             directory = directory / "generations" / generation_id
         store = cls(dimension=dimension)
-        store.index = faiss.read_index(str(directory / "chunks.faiss"))
+        store.index = _import_faiss().read_index(str(directory / "chunks.faiss"))
         store.chunks = [TextChunk(**item) for item in json.loads((directory / "chunks.json").read_text(encoding="utf-8"))]
         if store.index.ntotal != len(store.chunks) or store.index.d != dimension:
             raise ValueError("FAISS index and chunk metadata counts do not match")

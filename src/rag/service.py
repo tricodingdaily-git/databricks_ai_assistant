@@ -4,8 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from retrieval.faiss_store import SearchResult
 from retrieval.hybrid import HybridRetriever
+from retrieval.types import SearchResult
 
 NO_EVIDENCE = "I couldn't find relevant information in the indexed documents to answer that."
 UNGROUNDED_ANSWER = "The answer could not be grounded in the retrieved document excerpts."
