@@ -333,18 +333,18 @@ class FakeWorkspace:
         sql = kwargs["statement"]
         self.statements.append(sql)
         if sql == "SHOW CATALOGS":
-            rows, columns = [("workspace",)], ["catalog"]
+            rows, columns = [("tricodingdaily",)], ["catalog"]
         elif sql.startswith("SHOW SCHEMAS"):
-            rows, columns = [("ai_agent",)], ["databaseName"]
+            rows, columns = [("lakehouse_ai",)], ["databaseName"]
         elif sql.startswith("SHOW TABLES"):
-            rows = [("workspace", n, False) for n in self.existing]
+            rows = [("tricodingdaily", n, False) for n in self.existing]
             columns = ["database", "tableName", "isTemporary"]
         elif sql.startswith("DESCRIBE TABLE"):
             table = self._table_in(sql)
             rows = [(n, k, "") for n, k in TABLE_COLUMNS[table].items()]
             columns = ["col_name", "data_type", "comment"]
         elif sql.startswith("SHOW VOLUMES"):
-            rows, columns = [["ai_agent", "ai_documents"]], ["database", "volumeName"]
+            rows, columns = [["lakehouse_ai", "landing"]], ["database", "volumeName"]
         elif "LEFT JOIN" in sql:
             rows, columns = [[self.orphans]], ["count"]
         elif "SUM(cnt - 1)" in sql:
@@ -364,8 +364,8 @@ class FakeWorkspace:
 
 def make_client(fake):
     settings = Settings(databricks_warehouse_id="warehouse",
-                        databricks_catalog="workspace", databricks_schema="ai_agent",
-                        databricks_volume="ai_documents")
+                        databricks_catalog="tricodingdaily", databricks_schema="lakehouse_ai",
+                        databricks_volume="landing")
     return DatabricksClient(settings, workspace_client=fake)
 
 
@@ -406,5 +406,5 @@ def test_create_missing_tables_aborts_on_dirty_preflight_without_ddl(tmp_path):
                          duplicates={"ai_docs_chunks": 1})
     with pytest.raises(DatabricksConfigurationError, match="preflight blocked"):
         make_client(fake).create_missing_tables(
-            input_path=path, write_enabled=True, confirmation="WRITE workspace.ai_agent")
+            input_path=path, write_enabled=True, confirmation="WRITE tricodingdaily.lakehouse_ai")
     assert not fake.mutations

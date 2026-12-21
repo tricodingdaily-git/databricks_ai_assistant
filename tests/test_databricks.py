@@ -38,11 +38,11 @@ class FakeWorkspace:
         sql = kwargs["statement"]
         self.statements.append(sql)
         if sql == "SHOW CATALOGS":
-            rows, columns = ([('workspace',)] if self.has_catalog else []), ["catalog"]
+            rows, columns = ([('tricodingdaily',)] if self.has_catalog else []), ["catalog"]
         elif sql.startswith("SHOW SCHEMAS"):
-            rows, columns = ([('ai_agent',)] if self.has_schema else []), ["databaseName"]
+            rows, columns = ([('lakehouse_ai',)] if self.has_schema else []), ["databaseName"]
         elif sql.startswith("SHOW TABLES"):
-            rows = [("workspace", name, False) for name in self.existing]
+            rows = [("tricodingdaily", name, False) for name in self.existing]
             columns = ["database", "tableName", "isTemporary"]
         elif sql.startswith("DESCRIBE TABLE"):
             table = sql.rsplit("`", 2)[1]
@@ -58,7 +58,7 @@ class FakeWorkspace:
         elif sql.startswith("SHOW VOLUMES"):
             rows = self.volume_rows
             if rows is None:
-                rows = [["ai_agent", "ai_documents"]] if self.has_volume else []
+                rows = [["lakehouse_ai", "landing"]] if self.has_volume else []
             columns = self.volume_columns
         else:
             self.mutations.append(sql)
@@ -69,16 +69,16 @@ class FakeWorkspace:
 
 
 def make_settings():
-    return Settings(databricks_warehouse_id="warehouse", databricks_catalog="workspace",
-                    databricks_schema="ai_agent", databricks_volume="ai_documents")
+    return Settings(databricks_warehouse_id="warehouse", databricks_catalog="tricodingdaily",
+                    databricks_schema="lakehouse_ai", databricks_volume="landing")
 
 
 def test_inspection_default_is_read_only_and_reports_isolated_target():
     fake = FakeWorkspace(existing={"ai_docs_chunks"})
     client = DatabricksClient(make_settings(), workspace_client=fake)
     result = client.inspect_target()
-    assert client.qualified_schema == "`workspace`.`ai_agent`"
-    assert result["volume_path"] == "/Volumes/workspace/ai_agent/ai_documents"
+    assert client.qualified_schema == "`tricodingdaily`.`lakehouse_ai`"
+    assert result["volume_path"] == "/Volumes/tricodingdaily/lakehouse_ai/landing"
     assert result["project_tables"]["ai_docs_chunks"] is True
     assert not fake.mutations
     with pytest.raises(PermissionError, match="Writes are disabled"):
@@ -101,39 +101,39 @@ def test_execute_statement_passes_sdk_wait_timeout_enum():
     ["DATABASE", "VOLUMENAME"],
 ])
 def test_inspection_finds_volume_from_two_column_show_volumes_result(columns):
-    fake = FakeWorkspace(volume_columns=columns, volume_rows=[["ai_agent", "ai_documents"]])
+    fake = FakeWorkspace(volume_columns=columns, volume_rows=[["lakehouse_ai", "landing"]])
     result = DatabricksClient(make_settings(), workspace_client=fake).inspect_target()
 
-    assert result["volumes"] == ["ai_documents"]
-    assert result["volume_path"] == "/Volumes/workspace/ai_agent/ai_documents"
+    assert result["volumes"] == ["landing"]
+    assert result["volume_path"] == "/Volumes/tricodingdaily/lakehouse_ai/landing"
 
 
 def test_inspection_preserves_legacy_named_volume_result_shape():
     fake = FakeWorkspace(
         volume_columns=["catalog_name", "schema_name", "name", "comment", "storage_location"],
-        volume_rows=[["workspace", "ai_agent", "ai_documents", "", ""]],
+        volume_rows=[["workspace", "lakehouse_ai", "landing", "", ""]],
     )
 
-    assert DatabricksClient(make_settings(), workspace_client=fake).inspect_target()["volumes"] == ["ai_documents"]
+    assert DatabricksClient(make_settings(), workspace_client=fake).inspect_target()["volumes"] == ["landing"]
 
 
 def test_inspection_reports_different_volume_as_missing():
-    fake = FakeWorkspace(volume_rows=[["ai_agent", "another_volume"]])
+    fake = FakeWorkspace(volume_rows=[["lakehouse_ai", "another_volume"]])
 
-    with pytest.raises(DatabricksConfigurationError, match="volume 'ai_documents' was not found"):
+    with pytest.raises(DatabricksConfigurationError, match="volume 'landing' was not found"):
         DatabricksClient(make_settings(), workspace_client=fake).inspect_target()
 
 
 def test_inspection_reports_empty_volume_result_as_missing():
     fake = FakeWorkspace(volume=False)
 
-    with pytest.raises(DatabricksConfigurationError, match="volume 'ai_documents' was not found"):
+    with pytest.raises(DatabricksConfigurationError, match="volume 'landing' was not found"):
         DatabricksClient(make_settings(), workspace_client=fake).inspect_target()
 
 
 def test_inspection_rejects_unexpected_volume_result_schema():
     fake = FakeWorkspace(volume_columns=["first", "second"],
-                         volume_rows=[["ai_agent", "ai_documents"]])
+                         volume_rows=[["lakehouse_ai", "landing"]])
 
     with pytest.raises(DatabricksConfigurationError, match="Unexpected SHOW VOLUMES result schema"):
         DatabricksClient(make_settings(), workspace_client=fake).inspect_target()
@@ -152,7 +152,7 @@ def test_existing_schema_mismatch_stops_before_any_ddl(tmp_path, schema_issue, m
     write_jsonl(path, [valid_record()])
     with pytest.raises(ValueError, match=f"schema mismatch.*{match}"):
         client.create_missing_tables(input_path=path, write_enabled=True,
-                                     confirmation="WRITE workspace.ai_agent")
+                                     confirmation="WRITE tricodingdaily.lakehouse_ai")
     assert not fake.mutations
 
 
@@ -167,8 +167,21 @@ def test_wrong_volume_name_is_rejected():
                                         ("databricks_volume", "uploads")])
 def test_wrong_configured_target_is_rejected(key, value):
     values = {key: value, "databricks_warehouse_id": "warehouse"}
-    with pytest.raises(DatabricksConfigurationError, match="fixed to catalog workspace"):
+    with pytest.raises(DatabricksConfigurationError, match="fixed to catalog tricodingdaily"):
         DatabricksClient(Settings(**values), workspace_client=FakeWorkspace())
+
+
+def test_legacy_workspace_ai_agent_target_is_rejected():
+    settings = Settings(databricks_warehouse_id="warehouse", databricks_catalog="workspace",
+                        databricks_schema="ai_agent", databricks_volume="ai_documents")
+    with pytest.raises(DatabricksConfigurationError, match="fixed to catalog tricodingdaily"):
+        DatabricksClient(settings, workspace_client=FakeWorkspace())
+
+
+def test_default_target_is_tricodingdaily_lakehouse_ai():
+    settings = Settings()
+    assert (settings.databricks_catalog, settings.databricks_schema,
+            settings.databricks_volume) == ("tricodingdaily", "lakehouse_ai", "landing")
 
 
 @pytest.mark.parametrize("resource,message", [("catalog", "catalog .* was not found"),
@@ -364,15 +377,15 @@ def test_failed_jsonl_validation_happens_before_any_workspace_mutation(tmp_path)
     fake = FakeWorkspace()
     client = DatabricksClient(make_settings(), workspace_client=fake)
     with pytest.raises(InputValidationError, match="normalized"):
-        client.upload_jsonl(str(path), write_enabled=True, confirmation="WRITE workspace.ai_agent")
+        client.upload_jsonl(str(path), write_enabled=True, confirmation="WRITE tricodingdaily.lakehouse_ai")
     assert not fake.mutations
     assert not fake.statements
 
 
 def test_volume_path_must_stay_inside_configured_root():
-    root = "/Volumes/workspace/ai_agent/ai_documents"
+    root = "/Volumes/tricodingdaily/lakehouse_ai/landing"
     assert DatabricksClient.validate_volume_path(root + "/ingest.jsonl", root) == root + "/ingest.jsonl"
-    for path in ("/Volumes/workspace/default/ai_documents/a.jsonl",
+    for path in ("/Volumes/tricodingdaily/default/landing/a.jsonl",
                  root + "/../other/a.jsonl", root + "-other/a.jsonl"):
         with pytest.raises(DatabricksConfigurationError, match="inside configured project volume"):
             DatabricksClient.validate_volume_path(path, root)

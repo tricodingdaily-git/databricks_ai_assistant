@@ -66,17 +66,17 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=settings.generated_dir / "databricks-ingest.jsonl")
     parser.add_argument("--upload", action="store_true", help="Request upload (requires explicit write mode and confirmation)")
     parser.add_argument("--execute-writes", action="store_true", help="Enable the explicitly requested volume upload")
-    parser.add_argument("--confirmation", default="", help="Must exactly equal: WRITE workspace.ai_agent")
+    parser.add_argument("--confirmation", default="", help="Must exactly equal: WRITE tricodingdaily.lakehouse_ai")
     args = parser.parse_args()
     count = export_jsonl(args.output)
     print(f"Exported {count} chunks to {args.output}")
     if args.upload and not args.execute_writes:
-        raise SystemExit("Upload requires --execute-writes and --confirmation 'WRITE workspace.ai_agent'")
+        raise SystemExit("Upload requires --execute-writes and --confirmation 'WRITE tricodingdaily.lakehouse_ai'")
     if args.execute_writes and not args.upload:
         raise SystemExit("--execute-writes is only valid together with --upload")
     if args.upload:
-        if args.confirmation != "WRITE workspace.ai_agent":
-            raise SystemExit("Confirmation mismatch; expected exactly: WRITE workspace.ai_agent")
+        if args.confirmation != "WRITE tricodingdaily.lakehouse_ai":
+            raise SystemExit("Confirmation mismatch; expected exactly: WRITE tricodingdaily.lakehouse_ai")
         client = DatabricksClient()
         inspection = client.inspect_target()
         print(f"Target: {inspection['catalog']}.{inspection['schema']}.{inspection['volume']}")

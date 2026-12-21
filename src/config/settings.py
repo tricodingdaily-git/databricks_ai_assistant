@@ -26,9 +26,9 @@ class Settings:
     databricks_host: str | None = os.getenv("DATABRICKS_HOST")
     databricks_profile: str | None = os.getenv("DATABRICKS_PROFILE")
     databricks_warehouse_id: str | None = os.getenv("DATABRICKS_WAREHOUSE_ID")
-    databricks_catalog: str = os.getenv("DATABRICKS_CATALOG", "workspace")
-    databricks_schema: str = os.getenv("DATABRICKS_SCHEMA", "ai_agent")
-    databricks_volume: str | None = os.getenv("DATABRICKS_VOLUME", "ai_documents")
+    databricks_catalog: str = os.getenv("DATABRICKS_CATALOG", "tricodingdaily")
+    databricks_schema: str = os.getenv("DATABRICKS_SCHEMA", "lakehouse_ai")
+    databricks_volume: str | None = os.getenv("DATABRICKS_VOLUME", "landing")
     # API / RAG hardening. API_KEY has no default: protected endpoints fail
     # closed (503) until it is set. CORS is empty (no cross-origin) by default.
     api_key: str | None = os.getenv("API_KEY") or None

@@ -113,11 +113,11 @@ Confirmed results:
 **Goal:** Prove that each source DataFrame is correctly mapped to its target Delta table before any write is authorized.
 
 Target tables:
-1. `workspace.ai_agent.ai_docs_bronze` — merge key `version_id`
-2. `workspace.ai_agent.ai_docs_silver` — merge key `version_id`
-3. `workspace.ai_agent.ai_docs_chunks` — merge key `chunk_id`
-4. `workspace.ai_agent.ai_docs_embeddings` — merge key `embedding_id`
-5. `workspace.ai_agent.ai_docs_gold` — merge key `doc_id`
+1. `tricodingdaily.lakehouse_ai.ai_docs_bronze` — merge key `version_id`
+2. `tricodingdaily.lakehouse_ai.ai_docs_silver` — merge key `version_id`
+3. `tricodingdaily.lakehouse_ai.ai_docs_chunks` — merge key `chunk_id`
+4. `tricodingdaily.lakehouse_ai.ai_docs_embeddings` — merge key `embedding_id`
+5. `tricodingdaily.lakehouse_ai.ai_docs_gold` — merge key `doc_id`
 
 Tasks:
 - Trace the complete source DataFrame for each target.
@@ -583,11 +583,11 @@ Types below follow `src/databricks/validation.py`. Physical Delta columns are nu
 
 | Table and grain | Exact columns | Merge key and rules |
 |---|---|---|
-| `workspace.ai_agent.ai_docs_bronze` — one row per document version | `version_id STRING`, `doc_id STRING`, `source_name STRING`, `source_path STRING`, `content_sha256 STRING`, `category STRING`, `ingested_at TIMESTAMP` | `version_id`; unique source row per version; same path/hash maps to same ID; category may be null. Retain older versions. |
-| `workspace.ai_agent.ai_docs_silver` — one processed row per document version | `version_id STRING`, `doc_id STRING`, `source_name STRING`, `content_sha256 STRING`, `category STRING`, `page_count INT`, `extracted_text STRING`, `processed_at TIMESTAMP` | `version_id`; one row per version; every row references Bronze `(doc_id, version_id)`. Category may be null. |
-| `workspace.ai_agent.ai_docs_chunks` — one row per chunk in a document version | `chunk_id STRING`, `doc_id STRING`, `version_id STRING`, `chunk_index INT`, `page_number INT`, `chunk_text STRING`, `category STRING`, `source_name STRING` | `chunk_id`; deterministic and unique; every row references Silver `(doc_id, version_id)`; category may be null. |
-| `workspace.ai_agent.ai_docs_embeddings` — one row per chunk and model revision | `embedding_id STRING`, `chunk_id STRING`, `model_version STRING`, `dimension INT`, `embedding ARRAY<FLOAT>` | `embedding_id`; unique `(chunk_id, model_version)`; every row references Chunks; dimension is 384, values finite, vector normalized. |
-| `workspace.ai_agent.ai_docs_gold` — one current projection per logical document | `doc_id STRING`, `version_id STRING`, `content_sha256 STRING`, `source_name STRING`, `category STRING`, `chunk_count BIGINT`, `quality_pass BOOLEAN`, `refreshed_at TIMESTAMP` | `doc_id`; one row per logical document. `version_id` is the current-version pointer. A version is current exactly when its ID matches Gold for the same `doc_id`; older Silver/Chunks/Embeddings remain historical and are non-current by this relation. Category may be null. |
+| `tricodingdaily.lakehouse_ai.ai_docs_bronze` — one row per document version | `version_id STRING`, `doc_id STRING`, `source_name STRING`, `source_path STRING`, `content_sha256 STRING`, `category STRING`, `ingested_at TIMESTAMP` | `version_id`; unique source row per version; same path/hash maps to same ID; category may be null. Retain older versions. |
+| `tricodingdaily.lakehouse_ai.ai_docs_silver` — one processed row per document version | `version_id STRING`, `doc_id STRING`, `source_name STRING`, `content_sha256 STRING`, `category STRING`, `page_count INT`, `extracted_text STRING`, `processed_at TIMESTAMP` | `version_id`; one row per version; every row references Bronze `(doc_id, version_id)`. Category may be null. |
+| `tricodingdaily.lakehouse_ai.ai_docs_chunks` — one row per chunk in a document version | `chunk_id STRING`, `doc_id STRING`, `version_id STRING`, `chunk_index INT`, `page_number INT`, `chunk_text STRING`, `category STRING`, `source_name STRING` | `chunk_id`; deterministic and unique; every row references Silver `(doc_id, version_id)`; category may be null. |
+| `tricodingdaily.lakehouse_ai.ai_docs_embeddings` — one row per chunk and model revision | `embedding_id STRING`, `chunk_id STRING`, `model_version STRING`, `dimension INT`, `embedding ARRAY<FLOAT>` | `embedding_id`; unique `(chunk_id, model_version)`; every row references Chunks; dimension is 384, values finite, vector normalized. |
+| `tricodingdaily.lakehouse_ai.ai_docs_gold` — one current projection per logical document | `doc_id STRING`, `version_id STRING`, `content_sha256 STRING`, `source_name STRING`, `category STRING`, `chunk_count BIGINT`, `quality_pass BOOLEAN`, `refreshed_at TIMESTAMP` | `doc_id`; one row per logical document. `version_id` is the current-version pointer. A version is current exactly when its ID matches Gold for the same `doc_id`; older Silver/Chunks/Embeddings remain historical and are non-current by this relation. Category may be null. |
 
 No partitioning or table properties are proposed for this small demonstration corpus. No separate `is_current` column is needed in all historical tables: Gold is the single current-version pointer, avoiding inconsistent flags across tables. Local SQLite stores an explicit `is_current` flag because it has no Gold projection.
 
@@ -598,11 +598,11 @@ The validated input JSONL contains one row per chunk, with repeated document/ver
 Proposed DDL (all tables `USING DELTA`; nullable `category` is deliberate):
 
 ```sql
-CREATE TABLE workspace.ai_agent.ai_docs_bronze (version_id STRING, doc_id STRING, source_name STRING, source_path STRING, content_sha256 STRING, category STRING, ingested_at TIMESTAMP) USING DELTA;
-CREATE TABLE workspace.ai_agent.ai_docs_silver (version_id STRING, doc_id STRING, source_name STRING, content_sha256 STRING, category STRING, page_count INT, extracted_text STRING, processed_at TIMESTAMP) USING DELTA;
-CREATE TABLE workspace.ai_agent.ai_docs_chunks (chunk_id STRING, doc_id STRING, version_id STRING, chunk_index INT, page_number INT, chunk_text STRING, category STRING, source_name STRING) USING DELTA;
-CREATE TABLE workspace.ai_agent.ai_docs_embeddings (embedding_id STRING, chunk_id STRING, model_version STRING, dimension INT, embedding ARRAY<FLOAT>) USING DELTA;
-CREATE TABLE workspace.ai_agent.ai_docs_gold (doc_id STRING, version_id STRING, content_sha256 STRING, source_name STRING, category STRING, chunk_count BIGINT, quality_pass BOOLEAN, refreshed_at TIMESTAMP) USING DELTA;
+CREATE TABLE tricodingdaily.lakehouse_ai.ai_docs_bronze (version_id STRING, doc_id STRING, source_name STRING, source_path STRING, content_sha256 STRING, category STRING, ingested_at TIMESTAMP) USING DELTA;
+CREATE TABLE tricodingdaily.lakehouse_ai.ai_docs_silver (version_id STRING, doc_id STRING, source_name STRING, content_sha256 STRING, category STRING, page_count INT, extracted_text STRING, processed_at TIMESTAMP) USING DELTA;
+CREATE TABLE tricodingdaily.lakehouse_ai.ai_docs_chunks (chunk_id STRING, doc_id STRING, version_id STRING, chunk_index INT, page_number INT, chunk_text STRING, category STRING, source_name STRING) USING DELTA;
+CREATE TABLE tricodingdaily.lakehouse_ai.ai_docs_embeddings (embedding_id STRING, chunk_id STRING, model_version STRING, dimension INT, embedding ARRAY<FLOAT>) USING DELTA;
+CREATE TABLE tricodingdaily.lakehouse_ai.ai_docs_gold (doc_id STRING, version_id STRING, content_sha256 STRING, source_name STRING, category STRING, chunk_count BIGINT, quality_pass BOOLEAN, refreshed_at TIMESTAMP) USING DELTA;
 ```
 
 For each table, the proposed write is `MERGE INTO target t USING validated_source s ON t.<key> = s.<key> WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *`. The keys are, in dependency order: Bronze `version_id`, Silver `version_id`, Chunks `chunk_id`, Embeddings `embedding_id`, Gold `doc_id`. Existing tables with an unexpected schema stop before writing; do not auto-alter, replace, or drop them. Before DDL, inspect all five target states and create only missing tables after explicit Phase 3 approval.

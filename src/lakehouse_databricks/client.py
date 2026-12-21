@@ -56,11 +56,11 @@ class DatabricksClient:
         return f"/Volumes/{self.config.databricks_catalog}/{self.config.databricks_schema}/{self.config.databricks_volume}"
 
     def _validate_configured_target(self) -> None:
-        expected = ("workspace", "ai_agent", "ai_documents")
+        expected = ("tricodingdaily", "lakehouse_ai", "landing")
         actual = (self.config.databricks_catalog, self.config.databricks_schema, self.config.databricks_volume)
         if actual != expected:
             raise DatabricksConfigurationError(
-                "Databricks target is fixed to catalog workspace, schema ai_agent, and volume ai_documents; "
+                "Databricks target is fixed to catalog tricodingdaily, schema lakehouse_ai, and volume landing; "
                 "configure those exact values. No fallback target is used."
             )
 
@@ -285,7 +285,7 @@ class DatabricksClient:
         if not all(ch.isalnum() or ch == "_" for ch in requested):
             raise ValueError("Invalid Unity Catalog volume name")
         if requested != self.config.databricks_volume:
-            raise DatabricksConfigurationError("Only the configured project volume ai_documents may be used")
+            raise DatabricksConfigurationError("Only the configured project volume landing may be used")
         if requested not in inspection["volumes"]:
             raise DatabricksConfigurationError(f"Volume {requested!r} was not found in {self.qualified_schema}")
         return self.volume_path
